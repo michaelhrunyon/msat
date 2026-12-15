@@ -158,8 +158,9 @@ folder and outside the app bundle.
   OUs load their children when you expand them. Double-click an OU
   in the right-hand list to navigate into it. The **Locked** column
   shows "Yes" for a user account that is currently locked out
-  (AD's `lockoutTime` is non-zero; AD clears it to 0 when the
-  lockout expires) and is blank otherwise, so locked accounts are
+  (read from AD's `msDS-User-Account-Control-Computed`, the
+  DC-computed effective lockout state ADUC reports) and is blank
+  otherwise, so locked accounts are
   identifiable at a glance. The Status column also reads
   "Enabled, Locked" / "Disabled, Locked" for those accounts.
 - **Search:** the Search box above the right-hand list searches the

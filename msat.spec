@@ -62,7 +62,7 @@ app = BUNDLE(
     info_plist={
         'CFBundleName': 'MSAT',
         'CFBundleDisplayName': 'MSAT — macOS Server Administration Tools',
-        'CFBundleShortVersionString': '1.8.12',
+        'CFBundleShortVersionString': '1.8.13',
         'NSHighResolutionCapable': 'True',
     },
 )

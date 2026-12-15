@@ -240,6 +240,73 @@ def test_is_locked_out_helper():
                                           "binary": False}}) is True
 
 
+def _user_entry(**attrs):
+    base = {"objectClass": ["top", "person", "user"],
+            "name": ["Jane Doe"], "sAMAccountName": ["jdoe"],
+            "userAccountControl": [512]}
+    base.update(attrs)
+    return {"dn": "CN=Jane Doe,OU=Users," + DOMAIN_DN, "attributes": base}
+
+
+def test_locked_column_with_real_ad_datetime_lockout_time():
+    """Regression: against a real DC the connection loads the schema
+    (get_info=ALL), so ldap3 formats lockoutTime as a *datetime* via
+    format_ad_timestamp — not as the integer string the mock returns.
+    The old code ran int() on it, got 0, and reported every account
+    as not locked (a locked account showed an empty Locked column
+    while ADUC showed it locked). The datetime must be read as the
+    FILETIME it encodes: after the 1601 epoch = locked, the epoch
+    itself (raw 0) = not locked."""
+    from ldap3.protocol.formatters.formatters import format_ad_timestamp
+    locked_dt = format_ad_timestamp(b"133790000000000000")
+    epoch_dt = format_ad_timestamp(b"0")
+    entry = _user_entry(lockoutTime=[locked_dt])
+    assert ADClient.entry_to_dict(entry)["locked"] is True
+    assert ADClient.entry_to_dict(entry)["status"] == "Enabled, Locked"
+    entry = _user_entry(lockoutTime=[epoch_dt])
+    assert ADClient.entry_to_dict(entry)["locked"] is False
+
+
+def test_locked_prefers_computed_attribute():
+    """msDS-User-Account-Control-Computed (UF_LOCKOUT) is the
+    effective lockout state and wins over raw lockoutTime. In
+    particular, a stale lockoutTime left behind after the lockout
+    expired (it is only cleared by a successful logon or an admin
+    unlock) must NOT report the account as locked when the computed
+    attribute says it is not."""
+    from ldap3.protocol.formatters.formatters import format_ad_timestamp
+    locked_dt = format_ad_timestamp(b"133790000000000000")
+    # Computed says locked (512 + 16).
+    entry = _user_entry(lockoutTime=[locked_dt],
+                        **{"msDS-User-Account-Control-Computed": [528]})
+    assert ADClient.entry_to_dict(entry)["locked"] is True
+    # Computed says not locked (512) despite the stale lockoutTime.
+    entry = _user_entry(lockoutTime=[locked_dt],
+                        **{"msDS-User-Account-Control-Computed": [512]})
+    assert ADClient.entry_to_dict(entry)["locked"] is False
+    assert ADClient.entry_to_dict(entry)["status"] == "Enabled"
+
+
+def test_is_locked_out_with_datetime_string_and_computed():
+    """The Properties path stringifies values for display, so a
+    lockoutTime datetime reaches is_locked_out as text — it must
+    still be read correctly. The computed attribute, when present,
+    decides."""
+    from ldap3.protocol.formatters.formatters import format_ad_timestamp
+    locked_str = str(format_ad_timestamp(b"133790000000000000"))
+    epoch_str = str(format_ad_timestamp(b"0"))
+    assert is_locked_out(
+        {"lockoutTime": {"values": [locked_str], "binary": False}}) is True
+    assert is_locked_out(
+        {"lockoutTime": {"values": [epoch_str], "binary": False}}) is False
+    computed = "msDS-User-Account-Control-Computed"
+    assert is_locked_out(
+        {computed: {"values": ["528"], "binary": False}}) is True
+    assert is_locked_out(
+        {computed: {"values": ["512"], "binary": False},
+         "lockoutTime": {"values": [locked_str], "binary": False}}) is False
+
+
 def test_computer_is_not_listed_as_user(client):
     children = client.list_children("OU=IT," + DOMAIN_DN)
     by_name = {c["name"]: c for c in children}

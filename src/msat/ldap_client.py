@@ -17,6 +17,8 @@ AD-specific details handled here:
     object *type* is decided by checking ``computer`` first.
 """
 
+from datetime import datetime, timezone
+
 from ldap3 import ALL, BASE, LEVEL, SUBTREE, Connection, Server
 from ldap3 import MODIFY_ADD, MODIFY_DELETE, MODIFY_REPLACE
 from ldap3.core.exceptions import (
@@ -33,6 +35,20 @@ UAC_ACCOUNT_DISABLE = 0x0002
 UAC_NORMAL_ACCOUNT = 0x0200          # 512
 UAC_WORKSTATION_TRUST = 0x1000       # 4096
 UAC_DONT_EXPIRE_PASSWORD = 0x10000   # 65536
+
+# msDS-User-Account-Control-Computed is a constructed attribute the
+# DC computes at query time. Its UF_LOCKOUT bit is the *effective*
+# lockout state — the same value ADUC and PowerShell's LockedOut
+# report — because the DC clears it once the lockout duration has
+# elapsed. Raw lockoutTime cannot be trusted for this on its own: it
+# is only reset to 0 by a successful logon or an admin unlock, so it
+# can still hold a timestamp after the lockout has expired.
+COMPUTED_UAC_ATTR = "msDS-User-Account-Control-Computed"
+UF_LOCKOUT = 0x0010                  # 16
+
+# The FILETIME epoch. A lockoutTime at (or before) this instant —
+# which is what a raw 0 formats to — means "not locked out".
+_FILETIME_EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
 
 # groupType values (AD).
 GROUP_TYPES = {
@@ -232,20 +248,91 @@ def object_type_from_classes(object_classes):
     return "object"
 
 
+def _as_utc(value):
+    """An aware datetime for comparison: naive values are taken as
+    UTC (AD times are UTC)."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def _lockout_time_is_locked(value):
+    """True when one lockoutTime value means the account was locked.
+
+    lockoutTime is a Windows FILETIME (100-ns ticks since 1601-01-01;
+    0 = never locked). Because the connection loads the schema
+    (get_info=ALL), ldap3 formats it with format_ad_timestamp, so the
+    value normally reaches us as a *datetime* — the 1601 epoch when
+    the raw value is 0, a real date/time when the account was locked.
+    It can also arrive as a raw int / numeric string (a connection
+    without schema) or as a stringified datetime (the Properties path
+    stringifies values for display). All forms are handled; anything
+    unrecognised is treated as not locked.
+
+    Note this only says a lockout *happened*: raw lockoutTime is
+    cleared solely by a successful logon or an admin unlock, so it
+    can stay set after the lockout has expired. Prefer
+    _entry_is_locked(), which uses the DC-computed attribute, and
+    treat this as the fallback.
+    """
+    if value is None:
+        return False
+    if isinstance(value, datetime):
+        return _as_utc(value) > _FILETIME_EPOCH
+    if isinstance(value, bytes):
+        value = _decode(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return False
+        try:
+            return int(text) != 0
+        except ValueError:
+            pass
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            return False
+        return _as_utc(parsed) > _FILETIME_EPOCH
+    try:
+        return int(value) != 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _entry_is_locked(attributes):
+    """Effective lockout state from one object's raw attributes.
+
+    Prefers msDS-User-Account-Control-Computed (UF_LOCKOUT), which
+    the DC computes at query time and so already accounts for an
+    expired lockout. Falls back to lockoutTime when the computed
+    attribute is absent.
+    """
+    computed = _first(attributes, COMPUTED_UAC_ATTR)
+    if computed is not None:
+        return (_to_int(computed) & UF_LOCKOUT) != 0
+    return _lockout_time_is_locked(_first(attributes, "lockoutTime"))
+
+
 def is_locked_out(attributes):
     """True when a get_object_attributes() dict shows a lockout.
 
     ``attributes`` maps attr -> {"values": [str, ...], "binary": bool}
-    (the shape get_object_attributes() returns). lockoutTime is a
-    Windows FILETIME: non-zero means the account is currently locked
-    out (AD clears it to 0 when the lockout expires); a missing
-    attribute or "0" means not locked.
+    (the shape get_object_attributes() returns, values already
+    stringified for display). Uses the DC-computed
+    msDS-User-Account-Control-Computed (UF_LOCKOUT) when present —
+    the effective lockout state, as ADUC reports it — and falls back
+    to interpreting lockoutTime.
     """
+    computed = attributes.get(COMPUTED_UAC_ATTR) or {}
+    values = computed.get("values") or []
+    if values:
+        return (_to_int(values[0]) & UF_LOCKOUT) != 0
     info = attributes.get("lockoutTime") or {}
     values = info.get("values") or []
     if not values:
         return False
-    return _to_int(values[0]) != 0
+    return _lockout_time_is_locked(values[0])
 
 
 class ADClient:
@@ -259,6 +346,7 @@ class ADClient:
         "objectClass", "name", "sAMAccountName", "description",
         "userAccountControl", "lockoutTime", "groupType",
         "distinguishedName", "objectCategory", "displayName",
+        COMPUTED_UAC_ATTR,
     ]
 
     def __init__(self, server=None, domain=None, username=None, password=None,
@@ -498,11 +586,11 @@ class ADClient:
         classes = [_decode(c) for c in classes]
         obj_type = object_type_from_classes(classes)
         uac = _to_int(_first(attrs, "userAccountControl", 0))
-        lockout = _to_int(_first(attrs, "lockoutTime", 0))
+        locked = obj_type == "user" and _entry_is_locked(attrs)
         status = ""
         if obj_type in ("user", "computer"):
             status = "Disabled" if (uac & UAC_ACCOUNT_DISABLE) else "Enabled"
-            if obj_type == "user" and lockout != 0:
+            if locked:
                 status += ", Locked"
         return {
             "dn": entry["dn"],
@@ -513,10 +601,11 @@ class ADClient:
             "display_name": _first(attrs, "displayName", ""),
             "uac": uac,
             "status": status,
-            # True only for a user whose lockoutTime is non-zero
-            # (AD clears it to 0 when the lockout expires). The list
-            # shows this in its own "Locked" column.
-            "locked": obj_type == "user" and lockout != 0,
+            # Effective lockout (msDS-User-Account-Control-Computed
+            # UF_LOCKOUT, falling back to lockoutTime) — see
+            # _entry_is_locked. The list shows this in its own
+            # "Locked" column.
+            "locked": locked,
             "group_type": _to_int(_first(attrs, "groupType", 0)),
             "attributes": attrs,
         }
@@ -634,7 +723,8 @@ class ADClient:
         as hex and flagged ``binary`` so the UI shows them read-only
         and never writes them back.
         """
-        entries = self._search(dn, "(objectClass=*)", ["*"], scope=BASE)
+        entries = self._search(dn, "(objectClass=*)",
+                               ["*", COMPUTED_UAC_ATTR], scope=BASE)
         if not entries:
             raise ADError("Object not found: {}".format(dn))
         out = {}

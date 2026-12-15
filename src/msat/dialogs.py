@@ -660,9 +660,9 @@ class UserPropertiesDialog(tk.Toplevel):
             self._general_entries[attr] = entry
 
         # Lockout state is read-only display, not an editable field:
-        # lockoutTime is a system attribute AD manages itself (a
-        # non-zero value means currently locked out; AD clears it to 0
-        # when the lockout expires). It is deliberately NOT in
+        # it comes from msDS-User-Account-Control-Computed (the
+        # DC-computed effective lockout, as ADUC reports it), falling
+        # back to lockoutTime. It is deliberately NOT in
         # _general_entries, so Save never writes it back.
         lock_frame = ttk.Frame(general)
         lock_frame.pack(fill=tk.X, pady=3)

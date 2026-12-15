@@ -61,8 +61,9 @@ the Group Policy Management Console on a domain controller.
   children on the first try, at any depth. Double-click an OU in the
   right-hand list to drill into it. The list has a **Locked** column
   that shows "Yes" for a user account that is currently locked out
-  (AD's `lockoutTime` is non-zero; AD clears it to 0 when the
-  lockout expires) and is blank otherwise, so locked accounts are
+  (read from AD's `msDS-User-Account-Control-Computed`, the
+  DC-computed effective lockout state ADUC reports) and is blank
+  otherwise, so locked accounts are
   identifiable at a glance; the Status column also reads
   "Enabled, Locked" / "Disabled, Locked" for those accounts.
 - **User and Group Properties:** double-click a user or group (or
@@ -300,10 +301,9 @@ xvfb-run -a .venv/bin/python -m pytest tests/ -q
 
 ## Current status
 
-**v1.8.12** — tested against a live Active Directory environment (3 DCs). 253 tests passing.
+**v1.8.13** — tested against a live Active Directory environment (3 DCs). 256 tests passing.
 
-- **Status bar highlight now actually shows:** the bar is a plain tk.Label with an explicit background — the ttk style background in v1.8.11 never rendered on macOS Aqua, so the highlight was invisible.
-- **Idle disconnect:** if there is no key press or mouse click for 15 minutes, the app disconnects on its own and clears every tab, with the notice in the highlighted status bar and the cursor in the password field. The DC also closes idle LDAP connections, but the app only discovers that on the next operation, so without its own timer it would leave directory data visible on an unattended workstation until the user next clicks something.
+- **Locked column fixed:** it never reported a lockout against a real DC. The connection loads the schema, so ldap3 formats `lockoutTime` as a datetime, and the old integer check read that as 0 — every account showed as not locked. Lockout is now read from `msDS-User-Account-Control-Computed` (the DC-computed effective state ADUC reports), which also handles an expired lockout correctly; `lockoutTime` is the fallback and is now parsed in all the forms ldap3 returns it.
 
 ## Known limitations
 
