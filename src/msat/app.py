@@ -371,7 +371,8 @@ class MSATApp:
                 "Invalid credentials",
                 "Invalid credentials — the username or password is "
                 "incorrect. Check your credentials and try again.",
-                "Connection failed: invalid credentials")
+                "Connection failed: invalid credentials",
+                select_password=True)
             return
         except Exception as exc:  # noqa: BLE001 - shown to the user
             self._fail_connect("Connection failed", str(exc),
@@ -870,7 +871,8 @@ class MSATApp:
                         "Please reconnect.", important=True)
         self.password_entry.focus_set()
 
-    def _fail_connect(self, title, message, status_message):
+    def _fail_connect(self, title, message, status_message,
+                      select_password=False):
         """Leave the app cleanly disconnected and say why.
 
         Used when the connect-time credential validation fails: no
@@ -879,6 +881,12 @@ class MSATApp:
         in the connection status label and the status bar — not only
         in the dialog — so the user can correct the credentials and
         try again.
+
+        With ``select_password`` (a wrong-password failure), the
+        password text is left in place but fully selected, with
+        focus in the field, once the dialog is dismissed — so the
+        user can type the replacement straight over it instead of
+        clearing the field by hand first.
         """
         self.creds.clear()
         self.ad_client = None
@@ -895,6 +903,9 @@ class MSATApp:
         self.conn_status.config(text=status_message)
         self.set_status(status_message)
         messagebox.showerror(title, message, parent=self.root)
+        if select_password:
+            self.password_entry.focus_set()
+            self.password_entry.select_range(0, tk.END)
 
     def _on_close(self):
         self._cancel_startup_check()

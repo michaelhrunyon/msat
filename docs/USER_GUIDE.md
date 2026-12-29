@@ -27,7 +27,10 @@ stays disconnected and says so plainly — a dialog titled
 password is incorrect. Check your credentials and try again."),
 and the connection status label and status bar both read
 "Connection failed: invalid credentials". Correct the credentials
-and click **Connect** again.
+and click **Connect** again. After a wrong password the password
+text is left in the field fully selected, with focus in the
+field, so you can type the new password straight over it without
+clearing the field by hand first.
 
 The buttons show the connection state: **Connect** turns blue
 while a connection is underway, and once connected it returns to

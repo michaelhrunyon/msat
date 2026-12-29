@@ -240,6 +240,33 @@ def test_global_connect_invalid_credentials_message(root, patched_clients,
     assert "invalid credentials" in app.statusbar["text"].lower()
 
 
+def test_invalid_credentials_leaves_password_selected(root, patched_clients,
+                                                      monkeypatch):
+    """After a wrong-password failure the password text stays in the
+    field but is fully selected, so the user can type the new
+    password straight over it without clearing the field by hand."""
+    from msat.ldap_client import ADInvalidCredentialsError
+    monkeypatch.setattr("msat.app.messagebox.showerror",
+                        lambda *a, **k: None)
+
+    class BadCredsADClient(FakeADClient):
+        def connect(self):
+            raise ADInvalidCredentialsError(
+                "Invalid credentials — the username or password is "
+                "incorrect for dc1.")
+
+    monkeypatch.setattr("msat.app.ADClient", BadCredsADClient)
+    app = MSATApp(root)
+    _connect_app(app, "dc1")  # password_var is "secret"
+    root.update_idletasks()
+    entry = app.password_entry
+    # The text is still there, and all of it is selected.
+    assert entry.get() == "secret"
+    assert entry.selection_present()
+    assert entry.index(tk.SEL_FIRST) == 0
+    assert entry.index(tk.SEL_LAST) == len("secret")
+
+
 def test_global_connect_validation_search_failure_stays_disconnected(
         root, patched_clients, monkeypatch):
     """A bind that succeeds but a validation search that fails for

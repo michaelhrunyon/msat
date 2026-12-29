@@ -41,6 +41,9 @@ the Group Policy Management Console on a domain controller.
   Check your credentials and try again."), and the connection status
   label and status bar both read "Connection failed: invalid
   credentials". Correct the credentials and click Connect again.
+  After a wrong password the password text is left in the field
+  fully selected, with focus in the field, so the new password can
+  be typed straight over it.
 - **Role detection.** On connect, the app examines the installed
   roles on the connected server (over WinRM) and enables each tab
   only where its role is present: AD and Directory Info are always
@@ -301,9 +304,10 @@ xvfb-run -a .venv/bin/python -m pytest tests/ -q
 
 ## Current status
 
-**v1.8.13** — tested against a live Active Directory environment (3 DCs). 256 tests passing.
+**v1.8.14** — tested against a live Active Directory environment (3 DCs). 257 tests passing.
 
-- **Locked column fixed:** it never reported a lockout against a real DC. The connection loads the schema, so ldap3 formats `lockoutTime` as a datetime, and the old integer check read that as 0 — every account showed as not locked. Lockout is now read from `msDS-User-Account-Control-Computed` (the DC-computed effective state ADUC reports), which also handles an expired lockout correctly; `lockoutTime` is the fallback and is now parsed in all the forms ldap3 returns it.
+- **Wrong password leaves the password selected:** after an invalid-credentials failure, the password text stays in the field but is fully selected with focus in the field once the dialog is dismissed, so the new password can be typed straight over it instead of clearing the field by hand first.
+- **Locked column fixed (v1.8.13):** it never reported a lockout against a real DC. The connection loads the schema, so ldap3 formats `lockoutTime` as a datetime, and the old integer check read that as 0 — every account showed as not locked. Lockout is now read from `msDS-User-Account-Control-Computed` (the DC-computed effective state ADUC reports), which also handles an expired lockout correctly; `lockoutTime` is the fallback and is now parsed in all the forms ldap3 returns it.
 
 ## Known limitations
 
