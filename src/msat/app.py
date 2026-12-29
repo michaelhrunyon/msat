@@ -260,6 +260,12 @@ class MSATApp:
         self.password_entry.pack(side=tk.LEFT, padx=(2, 8))
         # Enter in the password field acts like clicking Connect.
         self.password_entry.bind("<Return>", self._on_password_return)
+        # One-shot "select the password text when this field next
+        # takes focus" hook, armed by _fail_connect after a wrong
+        # password (see _on_password_focus_in).
+        self._pw_select_on_focus = False
+        self.password_entry.bind("<FocusIn>", self._on_password_focus_in,
+                                 add="+")
 
         self.connect_btn = ttk.Button(bar, text="Connect",
                                       command=self._global_connect)
@@ -904,21 +910,33 @@ class MSATApp:
         self.set_status(status_message)
         messagebox.showerror(title, message, parent=self.root)
         if select_password:
+            # Arm the one-shot FocusIn selection, then ask for
+            # focus. On macOS a selection made before the field has
+            # truly taken focus (after the modal dialog closes) is
+            # discarded by the native control when it becomes first
+            # responder — both the inline attempt (v1.8.14) and an
+            # after_idle attempt (v1.8.15) were wiped that way in
+            # Michael's live tests, leaving just the cursor at the
+            # end of the text. Applying the selection from the
+            # field's own FocusIn event is the point where focus
+            # has actually arrived, so nothing resets it afterwards.
+            # The direct after_idle below is a fallback for the
+            # case where no FocusIn is generated at all.
+            self._pw_select_on_focus = True
             self.password_entry.focus_set()
-            # The selection is deferred to idle on purpose. This
-            # runs right after a modal dialog closes, and on macOS
-            # the entry only becomes first responder once the event
-            # loop settles — a selection set before that is thrown
-            # away when the field takes focus, leaving just the
-            # cursor at the end of the text (Michael's live test of
-            # v1.8.14; the X11 test environment applies focus at
-            # once and cannot show it). By idle time the field
-            # holds focus and the selection sticks.
+            self.password_entry.after_idle(self._select_password_text)
+
+    def _on_password_focus_in(self, _event):
+        """If a wrong-password selection is armed, apply it now
+        that the password field genuinely holds focus (see
+        _fail_connect). One-shot: the flag is cleared first, so
+        ordinary later focus-ins are unaffected."""
+        if self._pw_select_on_focus:
+            self._pw_select_on_focus = False
             self.password_entry.after_idle(self._select_password_text)
 
     def _select_password_text(self):
-        """Select the whole password field contents (see the
-        deferred call in _fail_connect for why this is separate)."""
+        """Select the whole password field contents."""
         self.password_entry.select_range(0, tk.END)
         self.password_entry.icursor(tk.END)
 

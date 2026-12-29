@@ -246,11 +246,13 @@ def test_invalid_credentials_leaves_password_selected(root, patched_clients,
     field but is fully selected, so the user can type the new
     password straight over it without clearing the field by hand.
 
-    The selection is applied from an after_idle callback (on macOS
-    a selection set before the field takes focus after the modal
-    dialog is discarded — v1.8.14 did it inline and Michael's live
-    test showed just the cursor at the end of the text). X11/xvfb
-    applies focus immediately, so that timing failure cannot be
+    The selection is applied from the password field's own FocusIn
+    event (armed one-shot by _fail_connect): on macOS a selection
+    made before the field truly takes focus after the modal dialog
+    — inline (v1.8.14) or via after_idle (v1.8.15) — is discarded
+    when the field becomes first responder, and Michael's live
+    tests showed just the cursor at the end of the text. X11/xvfb
+    applies focus immediately, so that failure cannot be
     reproduced here; this test pins the end state once the event
     loop has settled."""
     from msat.ldap_client import ADInvalidCredentialsError
