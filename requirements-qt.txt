@@ -1,0 +1,4 @@
+# MSAT Qt proof-of-concept dependencies.
+# PySide6 is the Qt front end; ldap3 is the shared backend's.
+PySide6>=6.6
+ldap3>=2.9
