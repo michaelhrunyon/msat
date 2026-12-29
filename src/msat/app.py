@@ -905,7 +905,22 @@ class MSATApp:
         messagebox.showerror(title, message, parent=self.root)
         if select_password:
             self.password_entry.focus_set()
-            self.password_entry.select_range(0, tk.END)
+            # The selection is deferred to idle on purpose. This
+            # runs right after a modal dialog closes, and on macOS
+            # the entry only becomes first responder once the event
+            # loop settles — a selection set before that is thrown
+            # away when the field takes focus, leaving just the
+            # cursor at the end of the text (Michael's live test of
+            # v1.8.14; the X11 test environment applies focus at
+            # once and cannot show it). By idle time the field
+            # holds focus and the selection sticks.
+            self.password_entry.after_idle(self._select_password_text)
+
+    def _select_password_text(self):
+        """Select the whole password field contents (see the
+        deferred call in _fail_connect for why this is separate)."""
+        self.password_entry.select_range(0, tk.END)
+        self.password_entry.icursor(tk.END)
 
     def _on_close(self):
         self._cancel_startup_check()

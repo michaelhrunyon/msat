@@ -244,7 +244,15 @@ def test_invalid_credentials_leaves_password_selected(root, patched_clients,
                                                       monkeypatch):
     """After a wrong-password failure the password text stays in the
     field but is fully selected, so the user can type the new
-    password straight over it without clearing the field by hand."""
+    password straight over it without clearing the field by hand.
+
+    The selection is applied from an after_idle callback (on macOS
+    a selection set before the field takes focus after the modal
+    dialog is discarded — v1.8.14 did it inline and Michael's live
+    test showed just the cursor at the end of the text). X11/xvfb
+    applies focus immediately, so that timing failure cannot be
+    reproduced here; this test pins the end state once the event
+    loop has settled."""
     from msat.ldap_client import ADInvalidCredentialsError
     monkeypatch.setattr("msat.app.messagebox.showerror",
                         lambda *a, **k: None)
@@ -258,7 +266,7 @@ def test_invalid_credentials_leaves_password_selected(root, patched_clients,
     monkeypatch.setattr("msat.app.ADClient", BadCredsADClient)
     app = MSATApp(root)
     _connect_app(app, "dc1")  # password_var is "secret"
-    root.update_idletasks()
+    root.update()  # let the deferred (idle) selection run
     entry = app.password_entry
     # The text is still there, and all of it is selected.
     assert entry.get() == "secret"
