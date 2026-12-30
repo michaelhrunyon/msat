@@ -15,7 +15,7 @@ thread-safe in this codebase.
 """
 
 from PySide6.QtCore import QEvent, QSettings, QSignalBlocker, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup
+from PySide6.QtGui import QAction, QActionGroup, QColor, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
@@ -76,6 +76,10 @@ QTableWidget {
     selection-background-color: #0a84ff;
     selection-color: #ffffff;
 }
+QTableWidget::item:selected:inactive {
+    background: #a9c6f2;
+    color: #1d1d1f;
+}
 QHeaderView::section {
     background: #f0f0f2;
     color: #1d1d1f;
@@ -96,6 +100,12 @@ QLineEdit:disabled {
     color: #6e6e73;
 }
 """
+
+# The application palette exactly as Qt supplied it, captured on
+# the first apply_appearance() call so non-light appearances can
+# restore it untouched (light mode adjusts the INACTIVE selection
+# colours — see apply_appearance).
+_default_app_palette = None
 
 
 def _dn_label(dn):
@@ -290,6 +300,9 @@ class QtMainWindow(QMainWindow):
         app = QApplication.instance()
         if app is None:
             return
+        global _default_app_palette
+        if _default_app_palette is None:
+            _default_app_palette = app.palette()
         schemes = {"light": Qt.ColorScheme.Light,
                    "dark": Qt.ColorScheme.Dark}
         hints = app.styleHints()
@@ -300,9 +313,25 @@ class QtMainWindow(QMainWindow):
             hints.setColorScheme(Qt.ColorScheme.Unknown)
             # The platform reports the scheme the OS is using.
             effective = hints.colorScheme()
-        app.setStyleSheet(
-            LIGHT_MODE_QSS if effective == Qt.ColorScheme.Light
-            else "")
+        if effective == Qt.ColorScheme.Light:
+            app.setStyleSheet(LIGHT_MODE_QSS)
+            # A selected row in a table that does not have focus
+            # paints with the palette's INACTIVE highlight, whose
+            # default is a pale grey that all but disappears on
+            # the light table colours — give it a clearly visible
+            # blue-grey so a selection reads as selected whether
+            # or not its table has focus.
+            palette = QPalette(_default_app_palette)
+            palette.setColor(QPalette.ColorGroup.Inactive,
+                             QPalette.ColorRole.Highlight,
+                             QColor("#8fb8ef"))
+            palette.setColor(QPalette.ColorGroup.Inactive,
+                             QPalette.ColorRole.HighlightedText,
+                             QColor("#1d1d1f"))
+            app.setPalette(palette)
+        else:
+            app.setStyleSheet("")
+            app.setPalette(_default_app_palette)
 
     def _build_menu(self):
         """Menu bar: View (appearance) and Help (update check)."""
@@ -1871,6 +1900,13 @@ class QtMainWindow(QMainWindow):
             self._dhcp_leases_rows = leases
             self._dhcp_reservations_rows = reservations
             self._dhcp_apply_filter()
+            # Re-assert the scope row's selection, matching the
+            # DNS zone behaviour: a loaded scope stays visibly
+            # selected.
+            for r, row in enumerate(self._dhcp_display["scopes"]):
+                if row.get("ScopeId") == scope_id:
+                    self.dhcp_scopes.selectRow(r)
+                    break
             self.set_status(
                 "Scope {}: {} lease(s), {} reservation(s).".format(
                     scope_id, len(leases), len(reservations)))
@@ -2226,6 +2262,14 @@ class QtMainWindow(QMainWindow):
                 return
             self._dns_records_rows = records
             self._dns_apply_filter()
+            # Re-assert the zone row's selection: the refresh
+            # must never leave the clicked zone looking unselected
+            # (Michael's live-test note — the highlight was
+            # inconsistent after a zone loaded).
+            for r, row in enumerate(self._dns_display["zones"]):
+                if row.get("ZoneName") == zone:
+                    self.dns_zones.selectRow(r)
+                    break
             self.set_status("Zone {}: {} record(s).".format(
                 zone, len(records)))
         finally:

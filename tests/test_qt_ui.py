@@ -1449,3 +1449,53 @@ def test_light_appearance_applies_polish_stylesheet(env):
     finally:
         win._set_appearance("system")
     assert app.styleSheet() == ""
+
+
+def test_dns_zone_selection_survives_refresh(env, monkeypatch):
+    three_zones = [
+        {"ZoneName": "one.local", "ZoneType": "Primary",
+         "IsDsIntegrated": True, "IsReverseLookupZone": False},
+        {"ZoneName": "two.local", "ZoneType": "Primary",
+         "IsDsIntegrated": True, "IsReverseLookupZone": False},
+        {"ZoneName": "three.local", "ZoneType": "Forwarder",
+         "IsDsIntegrated": False, "IsReverseLookupZone": False},
+    ]
+    monkeypatch.setattr(
+        FakeDNSManager, "list_zones",
+        lambda self: [dict(z) for z in three_zones])
+    win = connect(env)
+    assert win.dns_zones.rowCount() == 3
+    # _dns_apply_filter refills the zones table on every zone
+    # load; the clicked zone must still be selected afterwards.
+    win.dns_zones.selectRow(1)
+    assert win.dns_zones.currentRow() == 1
+    assert win.dns_zones.selectedItems()
+    win.dns_zones.selectRow(2)
+    assert win.dns_zones.currentRow() == 2
+    assert win.dns_zones.selectedItems()
+
+
+def test_dhcp_scope_selection_survives_refresh(env):
+    win = connect(env)
+    win.dhcp_scopes.selectRow(0)
+    assert win.dhcp_scopes.currentRow() == 0
+    assert win.dhcp_scopes.selectedItems()
+
+
+def test_light_appearance_inactive_highlight(env):
+    from PySide6.QtGui import QPalette
+    win = connect(env)
+    app = QApplication.instance()
+    before = app.palette().color(QPalette.ColorGroup.Inactive,
+                                 QPalette.ColorRole.Highlight)
+    try:
+        win._set_appearance("light")
+        light = app.palette().color(QPalette.ColorGroup.Inactive,
+                                    QPalette.ColorRole.Highlight)
+        assert light.name() == "#8fb8ef"
+        win._set_appearance("dark")
+        restored = app.palette().color(QPalette.ColorGroup.Inactive,
+                                       QPalette.ColorRole.Highlight)
+        assert restored == before
+    finally:
+        win._set_appearance("system")
