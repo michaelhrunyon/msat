@@ -1,4 +1,4 @@
-"""MSAT Qt proof of concept — entry point.
+"""MSAT Qt front end — entry point.
 
 Run with:  python3 src/qt_main.py     (from the project root)
        or: ./run-qt.sh                (activates the venv first)

@@ -1,43 +1,28 @@
-# MSAT — Qt proof of concept
+# Qt front end — branch note (qt-poc)
 
-A PySide6 (Qt) front end for MSAT, built to judge whether a full
-port is worth doing. It lives on the `qt-poc` branch; the Tk app
-on `main` is unchanged and remains the full application.
+This branch started as a proof of concept for a PySide6 (Qt) front
+end and has since grown into a **full port** of the Tk app's
+feature set. The POC proved itself on the first try where the Tk
+app needed three attempts (wrong-password select-all just works in
+Qt), and the expansion kept the same shape: one shared backend,
+two front ends.
 
-## What it is
-
-The connection bar and the AD Users & Computers tab only:
-
-- Connect with the same up-front credential validation as the Tk
-  app (bind + validation search). A wrong password shows the same
-  dialog, and afterwards the password text is left fully selected
-  with focus in the field.
-- AD tree browsing with lazy-loaded containers; the object list
-  shows Name / Type / Description / Status / Locked, fed by the
-  existing backend (including the effective lockout state from
-  `msDS-User-Account-Control-Computed`).
-- Recursive search from the selected container; clicking a result
-  navigates to its container with the object selected.
-- Unlock for a selected locked user.
-- Disconnect (and a dropped connection) clears every shown value,
-  exactly like the Tk app; the timeout notice goes in the status
-  bar, highlighted.
-
-Everything directory-related runs through the existing `msat`
-backend package — no backend code was changed or copied.
-
-## What it is not
-
-DHCP, DNS and Directory Info tabs; user/group properties and all
-other dialogs; create/edit/delete actions; role detection; the
-settings dialog (the POC reads the same `~/.msat/settings.json`
-the Tk app uses); the 15-minute idle disconnect; the in-app
-updater; the `.app` bundle build. Those are port work, to be
-scoped if the proof of concept is approved.
-
-## Run it
-
-```
-./setup-qt.sh   # once: creates .venv, installs PySide6 + ldap3
-./run-qt.sh
-```
+- Front end code: `src/msat_qt/` (`main_window.py`, `dialogs.py`),
+  launched by `src/qt_main.py` via `./run-qt.sh` after
+  `./setup-qt.sh`.
+- Backend: `src/msat/` is **unchanged** on this branch — the Qt
+  front end uses the same LDAP/WinRM/DHCP/DNS/settings/updater
+  modules as the Tk app, and both front ends read the same
+  `~/.msat/settings.json`.
+- Coverage: connection bar + credential validation, role detection
+  and tab gating, all four tabs with their full toolbars, dialogs
+  and context menus, Settings, idle disconnect, connection-lost
+  clearing, and the update check — see the "Qt front end" section
+  of [README.md](README.md) and the head of
+  [docs/USER_GUIDE.md](docs/USER_GUIDE.md) for details and the few
+  presentational differences.
+- Tests: `tests/test_qt_ui.py` (headless, offscreen platform,
+  fake backends).
+- Not done here: the `.app` bundle build still packages the Tk
+  front end, and the port is unreleased — `APP_VERSION` is
+  unchanged.
