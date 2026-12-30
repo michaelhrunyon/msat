@@ -913,3 +913,23 @@ def test_resolve_members(client, monkeypatch):
     assert "distinguishedName=" + admins_dn in search_filter
     assert "distinguishedName=" + ghost_dn in search_filter
     assert client.resolve_members([]) == []
+
+
+# -- functional level names ----------------------------------------------
+
+from msat.ldap_client import format_functional_level  # noqa: E402
+
+
+def test_format_functional_level():
+    assert format_functional_level(0) == "Windows 2000 (0)"
+    assert format_functional_level("2") == "Windows Server 2003 (2)"
+    assert format_functional_level(6) == "Windows Server 2012 R2 (6)"
+    assert format_functional_level("7") == "Windows Server 2016 (7)"
+    assert format_functional_level(10) == "Windows Server 2025 (10)"
+    # 8 and 9 do not exist (no 2019/2022 level) and a future
+    # level must come back raw, never as a guessed name.
+    assert format_functional_level(8) == "8"
+    assert format_functional_level(9) == "9"
+    assert format_functional_level(11) == "11"
+    assert format_functional_level("n/a") == "n/a"
+    assert format_functional_level(None) == ""

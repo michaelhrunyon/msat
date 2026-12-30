@@ -2,9 +2,19 @@
 
 MSAT is a graphical application for macOS that manages the Windows Server
 components of an Active Directory environment — the same jobs the Windows
-RSAT tools do, from a MacBook. It is written in Python with Tkinter, and
-it keeps your credentials in memory only: they are never written to disk,
-logged, or stored in the macOS Keychain.
+RSAT tools do, from a MacBook. It keeps your credentials in memory only:
+they are never written to disk, logged, or stored in the macOS Keychain.
+
+The app has **two front ends over one shared backend**. The
+primary front end is built on **PySide6 (Qt)** (`src/msat_qt/`) —
+it became the primary interface in **v2.0.0**, covering the full
+feature set of the original Tkinter front end (`src/msat/`):
+same connection bar, same four tabs, same dialogs, same backend
+modules — with a more native, more polished macOS look and feel.
+The Tk front end remains in the tree and fully functional. Both
+front ends read the same `~/.msat/settings.json`, so you can run
+either against the same environment. See
+[Qt front end](#qt-front-end) below.
 
 > **Built with Muse** — this app was developed with AI assistance (Meta's
 > Muse assistant). See [AI disclosure](#ai-disclosure) and
@@ -131,16 +141,81 @@ the Group Policy Management Console on a domain controller.
   dialog, and the other tabs keep working. Retry from the tab's own
   Refresh button.
 
+## Qt front end
+
+The PySide6 port of the interface in `src/msat_qt/`, launched by
+`src/qt_main.py`, is the primary front end as of **v2.0.0** (it
+was developed on the `qt-poc` branch and merged after seven
+rounds of live testing against a production domain). It is a
+port, not a rewrite: every backend module in `src/msat/` (LDAP,
+WinRM, DHCP, DNS, settings, credentials, updater) is shared with
+the Tk app, and the Qt window reproduces the Tk app's behaviour —
+connection bar with credential validation and wrong-password
+select-all, role detection and tab gating (including the
+detection-failure fallback), all twelve AD actions with the same
+toolbar, right-click menu and dialogs (New User / Computer /
+Group, Reset Password, Add to Group, Move…, Properties with the
+Attribute Editor, group Members tab), the DHCP and DNS tabs with
+their reservation/record dialogs, Directory Info, the Settings
+dialog, the 15-minute idle disconnect, connection-lost clearing,
+and Help → Check for Updates….
+
+Additions the Qt front end has over the Tk one:
+
+- **View → Appearance** — System / Light / Dark, remembered
+  between launches; light mode carries a small polish stylesheet
+  (hairline gridlines, defined field borders).
+- **Sortable tables** — the AD, DHCP and DNS tables show in
+  first-column A–Z order by default; clicking a column header
+  sorts by it, clicking again reverses. Number runs compare
+  numerically, so IP addresses sort by octet.
+- **Remove Lease** in DHCP (toolbar and right-click menu) —
+  backed by a matching `DHCPManager.remove_lease()` addition in
+  the shared backend.
+- **Directory Info** shows the forest and domain functional
+  levels by their Windows names (e.g. "Windows Server 2012 R2
+  (6)"), via a shared-backend formatter.
+- Launch focus starts in the Username field, the DHCP panes are
+  user-resizable, and reservations have a right-click menu.
+
+Differences from the Tk front end are otherwise presentational:
+
+- Buttons take the **native macOS accent** for the current default
+  action (Connect while disconnected, Disconnect while connected)
+  instead of the Tk `-default` emulation.
+- The status bar's important-message highlight is a stylesheet
+  background, and search boxes pair the text field with a **Clear**
+  button rather than a × glyph.
+- Dialogs are native Qt dialogs (same fields, same validation, same
+  backend calls).
+
+The Qt front end has its own setup and launcher, separate from the
+Tk one, so both can live in the same checkout:
+
+```bash
+./setup-qt.sh     # creates .venv from requirements-qt.txt (PySide6)
+./run-qt.sh       # starts the Qt front end
+```
+
+`requirements-qt.txt` pulls in PySide6 plus the same runtime
+dependencies as the Tk app (`ldap3`, `pywinrm`). The Qt UI has its
+own test module, `tests/test_qt_ui.py`, which runs headless
+(`QT_QPA_PLATFORM=offscreen`) against fake AD/WinRM backends. The
+`.app` bundle build (`build_app.sh`) still packages the Tk front
+end; packaging the Qt front end is future work.
+
 ## Requirements
 
 - macOS.
 - **Python 3.15 via Homebrew** (`brew install python`).
-- **Tkinter** — Homebrew Python ships *without* Tkinter. Install it
-  before running setup, or `./setup.sh` fails with
-  `ModuleNotFoundError: _tkinter`:
+- **Tkinter** (Tk front end only) — Homebrew Python ships *without*
+  Tkinter. Install it before running setup, or `./setup.sh` fails
+  with `ModuleNotFoundError: _tkinter`:
   ```bash
   brew install python-tk@3.15
   ```
+  The Qt front end does not need Tkinter; it installs PySide6 from
+  `requirements-qt.txt` instead.
 - Network access from the Mac to the domain controllers:
   - **LDAPS 636** (Active Directory)
   - **WinRM 5985** (DHCP / DNS) — the target server must allow WinRM
@@ -192,6 +267,13 @@ Or manually:
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python src/main.py
+```
+
+For the Qt front end (the primary one):
+
+```bash
+./setup-qt.sh     # creates .venv, installs requirements-qt.txt
+./run-qt.sh       # starts the Qt front end (src/qt_main.py)
 ```
 
 The virtual environment holds only the runtime dependencies
@@ -269,7 +351,8 @@ rebuild `msat.icns` from it (7 sizes: 16–1024), and re-run
 ## Project layout
 
 ```
-src/main.py                 entry point (creates the Tk root)
+src/main.py                 Tk entry point (creates the Tk root)
+src/qt_main.py              Qt entry point (creates the QApplication)
 src/msat/
   constants.py              environment defaults (domain, servers, ports)
   credentials.py            in-memory credential store (no disk I/O, ever)
@@ -283,15 +366,22 @@ src/msat/
                             role detection (DNS/DHCP roles per server)
   dhcp.py                   DHCP cmdlets (scopes/leases/reservations)
   dns.py                    DNS cmdlets (zones/records)
-  dialogs.py                modal dialogs (connect, new user/computer/
+  dialogs.py                Tk modal dialogs (connect, new user/computer/
                             group, reset password, add/edit record,
                             user/group properties, ...)
   app.py                    Tkinter main window (4 tabs + status bar)
-tests/                      pytest suite (ldap3 mock + fake WinRM + GUI)
+src/msat_qt/
+  main_window.py            Qt main window (connection bar, 4 tabs,
+                            role gating, idle disconnect, updater)
+  dialogs.py                Qt dialogs mirroring msat/dialogs.py
+tests/                      pytest suite (ldap3 mock + fake WinRM + GUI;
+                            test_qt_ui.py covers the Qt front end)
 docs/USER_GUIDE.md          full walkthrough of each tab
 msat.spec                   PyInstaller spec for the .app bundle
 build_app.sh                builds dist/MSAT.app (macOS only)
-setup.sh / run.sh           venv setup / launcher
+setup.sh / run.sh           Tk venv setup / launcher
+setup-qt.sh / run-qt.sh     Qt venv setup / launcher
+requirements-qt.txt         Qt front end dependencies (PySide6, ...)
 ```
 
 Run the tests with:
@@ -300,11 +390,21 @@ Run the tests with:
 .venv/bin/python -m pytest tests/ -q
 # GUI tests need a display; on Linux use:
 xvfb-run -a .venv/bin/python -m pytest tests/ -q
+# Qt UI tests run headless with the offscreen platform:
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest tests/test_qt_ui.py -q
 ```
 
 ## Current status
 
-**v1.8.16** — tested against a live Active Directory environment (3 DCs). 257 tests passing.
+**v2.0.0** — the Qt front end is the primary interface (see
+[Qt front end](#qt-front-end)), merged from the `qt-poc` branch
+after seven rounds of live testing against a production Active
+Directory environment (3 DCs). Test suite: 259 passing under the
+Tk setup (xvfb; the Qt UI test module is excluded there — that
+venv has no PySide6), and 217 passing with 104 skipped under the
+Qt setup (offscreen; the Tk GUI tests skip there because that
+venv has no Tkinter). The previous release, v1.8.16, was the
+last Tk-only one.
 
 - **Wrong-password selection, third mechanism:** the idle-callback timing in v1.8.15 still lost the selection on macOS — the field's native control discards any selection made before it becomes first responder, and idle callbacks can still run ahead of that. The selection is now applied from the password field's own FocusIn event (a one-shot hook armed only by a wrong-password failure), which is the moment focus has actually arrived, so nothing resets it afterwards.
 - **Wrong-password selection fixed (again) (v1.8.15):** v1.8.14 set the selection inline, in the same moment as the focus request, and on macOS that selection is discarded when the field actually becomes first responder after the modal dialog closes — live testing showed just the cursor at the end of the text. The selection is now applied from an idle callback, once the field holds focus, so it sticks.

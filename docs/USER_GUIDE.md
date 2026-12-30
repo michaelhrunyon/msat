@@ -1,5 +1,21 @@
 # MSAT User Guide
 
+> **Qt front end:** as of v2.0.0 the Qt (PySide6) front end is
+> the primary interface; this guide describes the app's
+> behaviour, which is the same in both front ends. Where the Qt
+> front end differs in presentation, it is noted inline:
+> the Connect/Disconnect accent is the native macOS one, search
+> boxes have a **Clear** button instead of a × button, and the
+> status-bar highlight is a plain background colour. The Qt front
+> end also adds a **View → Appearance** menu (System / Light /
+> Dark; the choice is remembered between launches). In the Qt
+> front end the AD, DHCP and DNS tables are sortable: rows show
+> in first-column A–Z order by default, clicking a column header
+> sorts by that column, and clicking it again reverses the
+> order (number runs compare numerically, so IP addresses sort
+> by octet). Everything else — fields, validation, dialogs,
+> shortcuts — works as described below.
+
 ## Connecting
 
 There is **one connection for the whole app** — AD, DHCP and DNS
@@ -35,7 +51,8 @@ clearing the field by hand first.
 The buttons show the connection state: **Connect** turns blue
 while a connection is underway, and once connected it returns to
 gray and **Disconnect** is blue instead. If the connection fails,
-both return to gray.
+both return to gray. (In the Qt front end the blue is the native
+macOS accent on the current default button — same meaning.)
 
 **If the connection drops** (the DC closes it after a period of
 inactivity, v1.8.9): the app disconnects at once and clears all
@@ -45,7 +62,8 @@ directory data is left visible on an unattended workstation.
 There is no popup (v1.8.11): the notice is the status bar, which
 is highlighted with a subtle amber background so it draws the eye
 (the highlight is a real background colour since v1.8.12 — the
-ttk style background in v1.8.11 never rendered on macOS), and the
+ttk style background in v1.8.11 never rendered on macOS; in the
+Qt front end it is a stylesheet background), and the
 cursor lands in the password field so you can just type the
 password and reconnect. The app no longer shows the raw
 "Broken pipe" error. **Idle disconnect (v1.8.12):** if there is no
@@ -53,7 +71,8 @@ key press or mouse click for 15 minutes, the app disconnects on
 its own and clears every tab — the DC also closes idle
 connections, but the app only discovers that on the next
 operation, so its own timer is what clears the data while you
-are away.
+are away. (The Qt front end watches for activity with an
+application-wide event filter; the behaviour is identical.)
 
 **Role detection.** Once the credentials check out, the app
 examines the installed roles on the connected server (over WinRM)
@@ -100,7 +119,9 @@ and that the account has the needed rights.
 
 Click **Settings…** in the connection bar (while disconnected) to
 save your own connection defaults: the AD domain, the servers, and
-the default server. The servers list is a macOS-style list editor:
+the default server. The servers list is a list editor (in the Qt
+front end, a list with **+** / **−** buttons beside it and the
+entry field above):
 type a hostname in the entry and click **+** (or press Enter) to add
 it — duplicates are ignored — and select a row and click **−** to
 remove it (the **−** button is disabled when nothing is selected).
@@ -149,7 +170,8 @@ three choices:
 MSAT never updates itself in place: a running .app cannot replace
 itself, and overwriting a running program's source files is fragile.
 To install a downloaded release, unzip it over the project folder
-(from source: re-run `./setup.sh` if needed, then relaunch) or
+(from source: re-run `./setup.sh` if needed — `./setup-qt.sh` for
+the Qt front end — then relaunch) or
 replace MSAT.app in `/Applications`. Your settings are never
 touched — they live in `~/.msat/settings.json`, outside the app
 folder and outside the app bundle.
@@ -266,6 +288,12 @@ folder and outside the app bundle.
   fails the old reservation is restored.
 - **Remove Reservation:** select a reservation, confirm, and it is
   deleted.
+- **Remove Lease:** select a lease and click **Remove Lease** (or
+  right-click the lease) to delete the lease record from the
+  server, after a confirmation. The device keeps its current
+  address until it next renews. (Qt front end; the lease is
+  identified by scope + client ID — never by scope alone, which
+  would delete every lease in the scope.)
 - **Superscopes:** shows the superscopes on the server and the scopes
   they contain.
 - **Refresh:** reloads the scope list.

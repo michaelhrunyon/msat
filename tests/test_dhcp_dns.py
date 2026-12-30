@@ -136,6 +136,18 @@ def test_dhcp_remove_reservation(fake_winrm):
     assert "$ConfirmPreference = 'None'" in script
 
 
+def test_dhcp_remove_lease(fake_winrm):
+    mgr = DHCPManager(fake_winrm)
+    assert mgr.remove_lease("192.168.1.0", "aa-bb-cc-dd-ee-ff")
+    script = fake_winrm.scripts[0]
+    assert "Remove-DhcpServerv4Lease" in script
+    # ScopeId AND ClientId together: ScopeId alone would delete
+    # every lease in the scope (Microsoft Learn).
+    assert "'192.168.1.0'" in script
+    assert "'aa-bb-cc-dd-ee-ff'" in script
+    assert "$ConfirmPreference = 'None'" in script
+
+
 def test_dhcp_empty_result_is_empty_list(fake_winrm):
     fake_winrm.when("Get-DhcpServerv4Scope", "")
     assert DHCPManager(fake_winrm).list_scopes() == []
