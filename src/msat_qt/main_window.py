@@ -266,6 +266,10 @@ class QtMainWindow(QMainWindow):
         self._build_connection_bar()
         self._build_tabs()
         self.statusBar().showMessage("Ready.")
+        # Launch focus goes to Username — the first thing typed
+        # on every launch (Michael's live-test note: it was
+        # landing on the Server combo instead).
+        self.username_edit.setFocus()
 
         # Idle disconnect: any key press or mouse click anywhere in
         # the app resets the timer (installed on the application).

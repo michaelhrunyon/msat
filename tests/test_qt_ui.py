@@ -1641,3 +1641,9 @@ def test_dhcp_scope_sort_survives_refresh(env, monkeypatch):
     # A data refresh keeps the chosen order.
     win._dhcp_refresh()
     assert _col_texts(win.dhcp_scopes, 1) == ["Main", "Branch"]
+
+
+def test_launch_focus_is_username(env, qapp):
+    win = env["win"]
+    qapp.processEvents()
+    assert qapp.focusWidget() is win.username_edit
