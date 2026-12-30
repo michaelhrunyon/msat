@@ -34,7 +34,7 @@ from msat.dhcp import DHCPManager
 from msat.dns import DNSManager
 from msat.ldap_client import (
     ADClient, ADConnectionLostError, ADInvalidCredentialsError,
-    parent_dn,
+    format_functional_level, parent_dn,
 )
 from msat.settings import load_settings, save_settings
 from msat.winrm_client import WinRMClient, detect_server_roles
@@ -145,6 +145,22 @@ def _fill_table(table, rows, columns):
             table.setItem(r, c, QTableWidgetItem(
                 "" if value is None else str(value)))
     return rows
+
+
+def _empty_table(table):
+    """Empty a table that will STAY empty (a disconnect clear).
+
+    The current cell and selection are dropped first, signal-
+    blocked: on macOS, emptying a table that still has a current
+    cell makes Qt's accessibility bridge ask the empty model for
+    that cell — 'Cell requested for row 0 is out of bounds for
+    table with 0 rows' on the console when Disconnect clears the
+    tabs (Michael's live-test report).
+    """
+    with QSignalBlocker(table):
+        table.clearSelection()
+        table.setCurrentItem(None)
+    table.setRowCount(0)
 
 
 def _filter_rows(rows, columns, search_text):
@@ -639,30 +655,30 @@ class QtMainWindow(QMainWindow):
         self._set_connected(False)
         self._clear_ad_views()
         self._dhcp_search.clear()
-        self.dhcp_scopes.setRowCount(0)
-        self.dhcp_leases.setRowCount(0)
-        self.dhcp_reservations.setRowCount(0)
+        _empty_table(self.dhcp_scopes)
+        _empty_table(self.dhcp_leases)
+        _empty_table(self.dhcp_reservations)
         self._dhcp_current_scope = None
         self._dhcp_scopes_rows = []
         self._dhcp_leases_rows = []
         self._dhcp_reservations_rows = []
         self._dhcp_display = {"scopes": [], "leases": [], "reservations": []}
         self._dns_search.clear()
-        self.dns_zones.setRowCount(0)
-        self.dns_records.setRowCount(0)
+        _empty_table(self.dns_zones)
+        _empty_table(self.dns_records)
         self._dns_current_zone = None
         self._dns_zones_rows = []
         self._dns_records_rows = []
         self._dns_display = {"zones": [], "records": []}
         self.info_text.clear()
         self.info_sites.clear()
-        self.info_trusts.setRowCount(0)
+        _empty_table(self.info_trusts)
         self._sync_dhcp_server_row()
         self.set_status("Disconnected.")
 
     def _clear_ad_views(self):
         self.ad_tree.clear()
-        self.ad_table.setRowCount(0)
+        _empty_table(self.ad_table)
         self._root_dn = None
         self._ad_current_dn = None
         self._ad_rows = []
@@ -2451,6 +2467,9 @@ class QtMainWindow(QMainWindow):
                            ("Server", "dnsHostName")):
             value = root_dse.get(key)
             if value is not None:
+                if key in ("forestFunctionality",
+                           "domainFunctionality"):
+                    value = format_functional_level(value)
                 lines.append("{}: {}".format(label, value))
         naming = root_dse.get("namingContexts")
         if naming:

@@ -176,6 +176,41 @@ def _to_int(value, default=0):
         return default
 
 
+# AD functional levels: the msDS-Behavior-Version values the
+# rootDSE exposes as forestFunctionality / domainFunctionality,
+# with the names the Windows tools show for them. Source:
+# Microsoft [MS-ADTS], the msDS-Behavior-Version tables. Values
+# 8 and 9 do not exist — Windows Server 2019 and 2022 added no
+# functional level, so the sequence jumps from 7 (2016) straight
+# to 10 (2025).
+FUNCTIONAL_LEVEL_NAMES = {
+    0: "Windows 2000",
+    1: "Windows Server 2003 interim",
+    2: "Windows Server 2003",
+    3: "Windows Server 2008",
+    4: "Windows Server 2008 R2",
+    5: "Windows Server 2012",
+    6: "Windows Server 2012 R2",
+    7: "Windows Server 2016",
+    10: "Windows Server 2025",
+}
+
+
+def format_functional_level(value):
+    """Render a functional level the way Windows shows it:
+    6 -> 'Windows Server 2012 R2 (6)'. Unknown values (a level
+    newer than this table, or anything unparseable) come back as
+    the raw value — never a guessed name."""
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return "" if value is None else str(value)
+    name = FUNCTIONAL_LEVEL_NAMES.get(number)
+    if name is None:
+        return str(number)
+    return "{} ({})".format(name, number)
+
+
 def _first_rdn(dn):
     """First RDN component of a DN, verbatim.
 

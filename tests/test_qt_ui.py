@@ -1511,3 +1511,30 @@ def test_scope_click_loads_leases_exactly_once(env, monkeypatch):
     calls.clear()
     win.dhcp_scopes.selectRow(0)
     assert len(calls) == 1
+
+
+def test_info_functional_levels_named(env):
+    win = connect(env)
+    text = win.info_text.toPlainText()
+    # Fixture rootDSE carries "7" for both: the Windows name is
+    # shown with the raw value kept in parentheses.
+    assert "Forest functionality: Windows Server 2016 (7)" in text
+    assert "Domain functionality: Windows Server 2016 (7)" in text
+
+
+def test_disconnect_leaves_no_current_cell(env):
+    # The macOS accessibility warning on Disconnect came from
+    # tables emptied while still holding a current cell; the end
+    # state here is the checkable proxy (the AX bridge itself
+    # does not exist in the offscreen test platform).
+    win = connect(env)
+    win.dns_zones.selectRow(0)
+    win.dhcp_scopes.selectRow(0)
+    assert win.dns_zones.currentItem() is not None
+    win._disconnect()
+    for table in (win.dns_zones, win.dns_records, win.dhcp_scopes,
+                  win.dhcp_leases, win.dhcp_reservations,
+                  win.ad_table, win.info_trusts):
+        assert table.rowCount() == 0
+        assert table.currentItem() is None
+        assert table.currentRow() == -1
