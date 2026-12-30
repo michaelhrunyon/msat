@@ -1431,3 +1431,21 @@ def test_appearance_menu_and_persistence(env):
     win._set_appearance("system")
     assert win.saved_appearance() == "system"
     assert win._appearance_actions["system"].isChecked()
+
+
+def test_light_appearance_applies_polish_stylesheet(env):
+    from PySide6.QtWidgets import QApplication
+    win = connect(env)
+    app = QApplication.instance()
+    try:
+        win._set_appearance("light")
+        sheet = app.styleSheet()
+        # Hairline gridlines + defined disabled-input borders.
+        assert "gridline-color" in sheet
+        assert "QLineEdit:disabled" in sheet
+        win._set_appearance("dark")
+        # Dark mode is pure native style: no stylesheet at all.
+        assert app.styleSheet() == ""
+    finally:
+        win._set_appearance("system")
+    assert app.styleSheet() == ""

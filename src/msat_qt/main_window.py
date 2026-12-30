@@ -55,6 +55,48 @@ SEARCH_DEBOUNCE_MS = 150
 # values; the text colour keeps it readable on a dark bar too).
 IMPORTANT_STYLE = "background-color: #fff3cd; color: #664d03;"
 
+# Light-appearance polish (Michael's live-test note): with the
+# native style alone, light mode renders tables cold and stark —
+# full black gridlines, pure-black text — and disabled input
+# borders all but vanish, while dark mode looks polished. This
+# small stylesheet is applied ONLY when the effective appearance
+# is light: hairline gridlines, a soft near-black text colour,
+# gentle row alternation and header, a macOS-blue selection, an
+# explicit normal font weight (digits were rendering visibly
+# heavier than letters), and a defined border on line edits,
+# darker when disabled. Dark mode keeps the pure native look —
+# no stylesheet at all.
+LIGHT_MODE_QSS = """
+QTableWidget {
+    background: #ffffff;
+    alternate-background-color: #f5f5f7;
+    gridline-color: #dcdce0;
+    color: #1d1d1f;
+    font-weight: normal;
+    selection-background-color: #0a84ff;
+    selection-color: #ffffff;
+}
+QHeaderView::section {
+    background: #f0f0f2;
+    color: #1d1d1f;
+    font-weight: normal;
+    border: none;
+    border-right: 1px solid #e0e0e3;
+    border-bottom: 1px solid #cfcfd4;
+    padding: 4px 6px;
+}
+QLineEdit {
+    border: 1px solid #b9b9be;
+    border-radius: 5px;
+    padding: 2px 6px;
+}
+QLineEdit:disabled {
+    border: 1px solid #9d9da3;
+    background: #eeeef1;
+    color: #6e6e73;
+}
+"""
+
 
 def _dn_label(dn):
     """'OU=IT,DC=example,DC=local' -> 'IT'; 'DC=example,DC=local' -> 'example'."""
@@ -197,6 +239,12 @@ class QtMainWindow(QMainWindow):
         app = self._qapp()
         if app is not None:
             app.installEventFilter(self)
+            # In System appearance, follow the OS if it flips
+            # between light and dark while the app is running.
+            hints = app.styleHints()
+            if hasattr(hints, "colorSchemeChanged"):
+                hints.colorSchemeChanged.connect(
+                    self._on_system_scheme_changed)
 
         self._set_connected(False)
 
@@ -234,15 +282,27 @@ class QtMainWindow(QMainWindow):
 
         "system" clears the override so the app follows the OS;
         light/dark set Qt's color scheme, which the native macOS
-        style honors for windows and controls alike.
+        style honors for windows and controls alike. When the
+        EFFECTIVE appearance is light, a small polish stylesheet
+        is applied as well (see LIGHT_MODE_QSS); dark and
+        dark-system run with no stylesheet.
         """
+        app = QApplication.instance()
+        if app is None:
+            return
         schemes = {"light": Qt.ColorScheme.Light,
                    "dark": Qt.ColorScheme.Dark}
-        hints = QApplication.instance().styleHints()
+        hints = app.styleHints()
         if name in schemes:
             hints.setColorScheme(schemes[name])
+            effective = schemes[name]
         else:
             hints.setColorScheme(Qt.ColorScheme.Unknown)
+            # The platform reports the scheme the OS is using.
+            effective = hints.colorScheme()
+        app.setStyleSheet(
+            LIGHT_MODE_QSS if effective == Qt.ColorScheme.Light
+            else "")
 
     def _build_menu(self):
         """Menu bar: View (appearance) and Help (update check)."""
@@ -274,6 +334,12 @@ class QtMainWindow(QMainWindow):
             action.setChecked(True)
         self.apply_appearance(name)
         self.set_status("Appearance: {}.".format(name.capitalize()))
+
+    def _on_system_scheme_changed(self, _scheme):
+        """The OS flipped light/dark: in System appearance,
+        re-apply so the light polish stylesheet follows."""
+        if self.saved_appearance() == "system":
+            self.apply_appearance("system")
 
     def _cancel_startup_check(self):
         if getattr(self, "_startup_check_timer", None) is not None:
