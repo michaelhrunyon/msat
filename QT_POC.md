@@ -23,9 +23,10 @@ live testing against a production domain, and merged into
   menu, and user-resizable DHCP panes.
 - Tests: `tests/test_qt_ui.py` (headless, offscreen platform,
   fake backends).
-- Not yet done: the `.app` bundle build (`build_app.sh`) still
-  packages the Tk front end; packaging the Qt front end is
-  future work.
+- The `.app` bundle build (`build_app.sh` + `msat.spec`)
+  packages this Qt front end; the bundle version is read from
+  `APP_VERSION` at build time, and UPX is off (it corrupts Qt
+  plugin dylibs on macOS).
 
 See the "Qt front end" section of [README.md](README.md) and the
 head of [docs/USER_GUIDE.md](docs/USER_GUIDE.md) for the details.

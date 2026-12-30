@@ -201,8 +201,8 @@ Tk one, so both can live in the same checkout:
 dependencies as the Tk app (`ldap3`, `pywinrm`). The Qt UI has its
 own test module, `tests/test_qt_ui.py`, which runs headless
 (`QT_QPA_PLATFORM=offscreen`) against fake AD/WinRM backends. The
-`.app` bundle build (`build_app.sh`) still packages the Tk front
-end; packaging the Qt front end is future work.
+`.app` bundle build (`build_app.sh`) packages this Qt front end;
+the bundle's version is read from `APP_VERSION` at build time.
 
 ## Requirements
 
