@@ -196,6 +196,57 @@ def test_download_release_zip_default_path(monkeypatch, tmp_path):
     assert (tmp_path / "msat-v1.8.3.zip").read_bytes() == data
 
 
+def test_download_release_zip_default_path_blocked_by_directory(
+        monkeypatch, tmp_path):
+    # A folder wearing the zip's name sits in Downloads (the
+    # Dec 30, 2026 failure): the download must sidestep to a
+    # numbered filename instead of failing.
+    data = b"PK\x03\x04fake zip bytes"
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda request, timeout=None: _FakeResponse(200, data))
+    monkeypatch.setattr("os.path.expanduser", lambda path: str(tmp_path))
+    (tmp_path / "msat-v1.8.3.zip").mkdir()
+    result = updater.download_release_zip(
+        "https://github.com/michaelhrunyon/msat/releases/download/"
+        "v1.8.3/msat-v1.8.3.zip")
+    assert result == str(tmp_path / "msat-v1.8.3 (1).zip")
+    assert (tmp_path / "msat-v1.8.3 (1).zip").read_bytes() == data
+
+
+def test_download_release_zip_default_path_two_directories(
+        monkeypatch, tmp_path):
+    data = b"PK\x03\x04fake zip bytes"
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda request, timeout=None: _FakeResponse(200, data))
+    monkeypatch.setattr("os.path.expanduser", lambda path: str(tmp_path))
+    (tmp_path / "msat-v1.8.3.zip").mkdir()
+    (tmp_path / "msat-v1.8.3 (1).zip").mkdir()
+    result = updater.download_release_zip(
+        "https://github.com/michaelhrunyon/msat/releases/download/"
+        "v1.8.3/msat-v1.8.3.zip")
+    assert result == str(tmp_path / "msat-v1.8.3 (2).zip")
+    assert (tmp_path / "msat-v1.8.3 (2).zip").read_bytes() == data
+
+
+def test_download_release_zip_default_path_overwrites_file(
+        monkeypatch, tmp_path):
+    # An existing FILE with the same name never blocks: it is
+    # overwritten in place, no numbered variant.
+    data = b"PK\x03\x04fake zip bytes"
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda request, timeout=None: _FakeResponse(200, data))
+    monkeypatch.setattr("os.path.expanduser", lambda path: str(tmp_path))
+    (tmp_path / "msat-v1.8.3.zip").write_bytes(b"old bytes")
+    result = updater.download_release_zip(
+        "https://github.com/michaelhrunyon/msat/releases/download/"
+        "v1.8.3/msat-v1.8.3.zip")
+    assert result == str(tmp_path / "msat-v1.8.3.zip")
+    assert (tmp_path / "msat-v1.8.3.zip").read_bytes() == data
+
+
 def test_download_release_zip_failure_returns_none(monkeypatch, tmp_path):
     def fake_urlopen(request, timeout=None):
         raise urllib.error.URLError("boom")

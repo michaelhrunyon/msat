@@ -108,19 +108,45 @@ def get_latest_release():
     }
 
 
+def _unblocked_dest_path(dest_path):
+    """Return ``dest_path``, or a numbered variant when a directory
+    already occupies that exact path.
+
+    A folder wearing the zip's name (left in ~/Downloads by an
+    earlier extraction, for example) makes the write fail with
+    IsADirectoryError, which the update dialog then reports as a
+    connection failure — a local filename collision masquerading as
+    a network error (this bit a real download on Dec 30, 2026).
+    Files never block: a re-download simply overwrites them. Only
+    directories trigger the "name (n).zip" fallback.
+    """
+    if not os.path.isdir(dest_path):
+        return dest_path
+    stem, ext = os.path.splitext(dest_path)
+    counter = 1
+    while True:
+        candidate = "{} ({}){}".format(stem, counter, ext)
+        if not os.path.isdir(candidate):
+            return candidate
+        counter += 1
+
+
 def download_release_zip(zip_url, dest_path=None):
     """Download the release zip to ``dest_path``.
 
     ``dest_path`` defaults to ``~/Downloads/<asset filename>`` — for
-    our releases that is ``~/Downloads/msat-vX.Y.Z.zip``. Returns the
-    path on success, None on any failure (no URL, network error,
-    timeout, non-200, write error). Never raises.
+    our releases that is ``~/Downloads/msat-vX.Y.Z.zip``. When a
+    directory already occupies that default path, a numbered
+    variant is used instead (see ``_unblocked_dest_path``). Returns
+    the path on success, None on any failure (no URL, network
+    error, timeout, non-200, write error). Never raises.
     """
     if not zip_url:
         return None
     if dest_path is None:
         filename = zip_url.rstrip("/").rsplit("/", 1)[-1] or "msat-update.zip"
         dest_path = os.path.join(os.path.expanduser("~/Downloads"), filename)
+        dest_path = _unblocked_dest_path(dest_path)
     try:
         request = urllib.request.Request(
             zip_url, headers={"User-Agent": "MSAT-update-check"})
