@@ -1,4 +1,6 @@
-# MSAT Qt proof-of-concept dependencies.
-# PySide6 is the Qt front end; ldap3 is the shared backend's.
+# MSAT Qt front-end dependencies.
+# PySide6 is the Qt front end; ldap3 and pywinrm are the shared
+# backend's (the full port imports the WinRM/DHCP/DNS modules).
 PySide6>=6.6
 ldap3>=2.9
+pywinrm>=0.5
