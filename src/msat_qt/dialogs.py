@@ -1066,6 +1066,9 @@ class AddReservationDialog(DialogBase):
     def __init__(self, parent, scope_id):
         super().__init__(parent, "Add DHCP Reservation",
                          ok_text="Add Reservation")
+        # Wide enough that a device FQDN fits in the Name field
+        # without scrolling (Michael's live-test note).
+        self.setMinimumWidth(520)
         self._label("Scope: {}".format(scope_id))
         self.ip = self._row("IP address")
         self.mac = self._row("MAC address")
@@ -1106,6 +1109,7 @@ class EditReservationDialog(DialogBase):
     def __init__(self, parent, scope_id, reservation):
         super().__init__(parent, "Edit DHCP Reservation",
                          ok_text="Save Reservation")
+        self.setMinimumWidth(520)
         self._label("Scope: {}".format(scope_id))
         self.ip = self._row("IP address", reservation.get("IPAddress", ""))
         self.mac = self._row("MAC address", reservation.get("ClientId", ""))

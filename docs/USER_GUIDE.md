@@ -5,7 +5,9 @@
 > (PySide6) front end differs in presentation, it is noted inline:
 > the Connect/Disconnect accent is the native macOS one, search
 > boxes have a **Clear** button instead of a × button, and the
-> status-bar highlight is a plain background colour. Everything
+> status-bar highlight is a plain background colour. The Qt front
+> end also adds a **View → Appearance** menu (System / Light /
+> Dark; the choice is remembered between launches). Everything
 > else — fields, validation, dialogs, shortcuts — works as
 > described below.
 
@@ -281,6 +283,12 @@ folder and outside the app bundle.
   fails the old reservation is restored.
 - **Remove Reservation:** select a reservation, confirm, and it is
   deleted.
+- **Remove Lease:** select a lease and click **Remove Lease** (or
+  right-click the lease) to delete the lease record from the
+  server, after a confirmation. The device keeps its current
+  address until it next renews. (Qt front end; the lease is
+  identified by scope + client ID — never by scope alone, which
+  would delete every lease in the scope.)
 - **Superscopes:** shows the superscopes on the server and the scopes
   they contain.
 - **Refresh:** reloads the scope list.

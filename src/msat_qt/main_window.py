@@ -14,7 +14,8 @@ on the UI thread, the same model as the Tk app — ldap3 is not
 thread-safe in this codebase.
 """
 
-from PySide6.QtCore import QEvent, QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QEvent, QSettings, QSignalBlocker, Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
@@ -215,11 +216,64 @@ class QtMainWindow(QMainWindow):
 
     # -- menu bar / updates ---------------------------------------------
 
+    APPEARANCE_KEY = "appearance"
+    APPEARANCES = (("system", "System"), ("light", "Light"),
+                   ("dark", "Dark"))
+
+    @staticmethod
+    def saved_appearance():
+        """The persisted appearance choice: system / light / dark."""
+        value = QSettings("MSAT", "MSAT").value(
+            QtMainWindow.APPEARANCE_KEY, "system")
+        return value if value in ("system", "light", "dark") \
+            else "system"
+
+    @staticmethod
+    def apply_appearance(name):
+        """Apply an appearance choice to the running app.
+
+        "system" clears the override so the app follows the OS;
+        light/dark set Qt's color scheme, which the native macOS
+        style honors for windows and controls alike.
+        """
+        schemes = {"light": Qt.ColorScheme.Light,
+                   "dark": Qt.ColorScheme.Dark}
+        hints = QApplication.instance().styleHints()
+        if name in schemes:
+            hints.setColorScheme(schemes[name])
+        else:
+            hints.setColorScheme(Qt.ColorScheme.Unknown)
+
     def _build_menu(self):
-        """Menu bar: a Help menu with the manual update check."""
+        """Menu bar: View (appearance) and Help (update check)."""
+        view_menu = self.menuBar().addMenu("View")
+        appearance_menu = view_menu.addMenu("Appearance")
+        self._appearance_actions = {}
+        group = QActionGroup(self)
+        group.setExclusive(True)
+        current = self.saved_appearance()
+        for name, label in self.APPEARANCES:
+            action = QAction(label, self)
+            action.setCheckable(True)
+            action.setChecked(current == name)
+            action.triggered.connect(
+                lambda _checked=False, n=name: self._set_appearance(n))
+            group.addAction(action)
+            appearance_menu.addAction(action)
+            self._appearance_actions[name] = action
         help_menu = self.menuBar().addMenu("Help")
         help_menu.addAction("Check for Updates…",
                             self._manual_update_check)
+
+    def _set_appearance(self, name):
+        QSettings("MSAT", "MSAT").setValue(self.APPEARANCE_KEY, name)
+        action = self._appearance_actions.get(name)
+        if action is not None and not action.isChecked():
+            # Keep the menu's check mark on the active choice even
+            # when the change did not come from the menu itself.
+            action.setChecked(True)
+        self.apply_appearance(name)
+        self.set_status("Appearance: {}.".format(name.capitalize()))
 
     def _cancel_startup_check(self):
         if getattr(self, "_startup_check_timer", None) is not None:
@@ -1590,6 +1644,7 @@ class QtMainWindow(QMainWindow):
                 ("Add Reservation", self._dhcp_add_reservation),
                 ("Edit Reservation", self._dhcp_edit_reservation),
                 ("Remove Reservation", self._dhcp_remove_reservation),
+                ("Remove Lease", self._dhcp_remove_lease),
                 ("Superscopes", self._dhcp_superscopes)):
             btn = QPushButton(text)
             btn.clicked.connect(command)
@@ -1627,6 +1682,13 @@ class QtMainWindow(QMainWindow):
         lease_layout.setContentsMargins(0, 0, 0, 0)
         lease_layout.addWidget(QLabel("Leases"))
         self.dhcp_leases = _make_table(self.DHCP_LEASE_COLS)
+        # An IPv4 address is at most 15 characters; size the
+        # column for it instead of letting it truncate.
+        self.dhcp_leases.setColumnWidth(0, 125)
+        self.dhcp_leases.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu)
+        self.dhcp_leases.customContextMenuRequested.connect(
+            self._dhcp_on_lease_right_click)
         lease_layout.addWidget(self.dhcp_leases)
         paned.addWidget(lease_frame)
         res_frame = QWidget()
@@ -1634,6 +1696,7 @@ class QtMainWindow(QMainWindow):
         res_layout.setContentsMargins(0, 0, 0, 0)
         res_layout.addWidget(QLabel("Reservations"))
         self.dhcp_reservations = _make_table(self.DHCP_RES_COLS)
+        self.dhcp_reservations.setColumnWidth(0, 125)  # IPAddress
         self.dhcp_reservations.cellDoubleClicked.connect(
             lambda _r, _c: self._dhcp_edit_reservation())
         self.dhcp_reservations.setContextMenuPolicy(
@@ -1781,6 +1844,12 @@ class QtMainWindow(QMainWindow):
             return None
         return self._dhcp_display["reservations"][r]
 
+    def _dhcp_selected_lease(self):
+        r = self.dhcp_leases.currentRow()
+        if r < 0 or r >= len(self._dhcp_display["leases"]):
+            return None
+        return self._dhcp_display["leases"][r]
+
     def _dhcp_add_reservation(self):
         dhcp = self._ensure_dhcp()
         if dhcp is None or not self._dhcp_current_scope:
@@ -1874,6 +1943,53 @@ class QtMainWindow(QMainWindow):
         self._dhcp_refresh_scope(self._dhcp_current_scope)
         self.set_status("Removed reservation {}.".format(ip))
 
+    def _dhcp_remove_lease(self):
+        dhcp = self._ensure_dhcp()
+        if dhcp is None or not self._dhcp_current_scope:
+            QMessageBox.information(self, "No scope selected",
+                                    "Select a scope first.")
+            return
+        row = self._dhcp_selected_lease()
+        if row is None:
+            QMessageBox.information(self, "Nothing selected",
+                                    "Select a lease first.")
+            return
+        ip = row.get("IPAddress", "")
+        host = row.get("HostName", "")
+        client_id = row.get("ClientId", "")
+        if QMessageBox.question(
+                self, "Remove Lease",
+                "Remove the lease for {} ({})?\n\n"
+                "This deletes the lease record from the DHCP "
+                "server. The device keeps its current address "
+                "until it next renews, then takes whatever address "
+                "the server offers.".format(ip, host)) != \
+                QMessageBox.StandardButton.Yes:
+            return
+        try:
+            dhcp.remove_lease(self._dhcp_current_scope, client_id)
+        except Exception as exc:  # noqa: BLE001
+            self._error(exc)
+            return
+        self._dhcp_refresh_scope(self._dhcp_current_scope)
+        self.set_status("Removed lease {}.".format(ip))
+
+    def _dhcp_on_lease_right_click(self, pos):
+        """Right-click on the leases table: select the row under
+        the cursor, then offer Remove Lease."""
+        row_index = self.dhcp_leases.rowAt(pos.y())
+        if row_index >= 0:
+            self.dhcp_leases.selectRow(row_index)
+        else:
+            self.dhcp_leases.clearSelection()
+            self.dhcp_leases.setCurrentItem(None)
+        has_lease = self._dhcp_selected_lease() is not None
+        menu = QMenu(self)
+        remove_action = menu.addAction("Remove Lease",
+                                       self._dhcp_remove_lease)
+        remove_action.setEnabled(has_lease)
+        menu.exec(self.dhcp_leases.viewport().mapToGlobal(pos))
+
     def _dhcp_superscopes(self):
         dhcp = self._ensure_dhcp()
         if dhcp is None:
@@ -1897,7 +2013,7 @@ class QtMainWindow(QMainWindow):
 
     DNS_ZONE_COLS = ("ZoneName", "ZoneType", "IsDsIntegrated",
                      "IsReverseLookupZone", "DynamicUpdate")
-    DNS_REC_COLS = ("HostName", "RecordType", "Data", "TTL", "TimeStamp")
+    DNS_REC_COLS = ("HostName", "RecordType", "Data", "TTL")
 
     def _build_dns_tab(self):
         tab = QWidget()
@@ -1934,10 +2050,28 @@ class QtMainWindow(QMainWindow):
         self.dns_zones = _make_table(self.DNS_ZONE_COLS)
         self.dns_zones.itemSelectionChanged.connect(
             self._dns_on_zone_select)
+        # ZoneName wide enough for reverse-lookup zone names;
+        # ZoneType takes the slack.
+        zone_header = self.dns_zones.horizontalHeader()
+        zone_header.setStretchLastSection(False)
+        zone_header.setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch)
+        self.dns_zones.setColumnWidth(0, 200)   # ZoneName
+        self.dns_zones.setColumnWidth(2, 105)   # IsDsIntegrated
+        self.dns_zones.setColumnWidth(3, 125)   # IsReverseLookupZone
         paned.addWidget(self.dns_zones)
         self.dns_records = _make_table(self.DNS_REC_COLS)
         self.dns_records.cellDoubleClicked.connect(
             lambda _r, _c: self._dns_edit_record())
+        # HostName wide, Data takes the slack (the TimeStamp
+        # column was dropped — it earned its space poorly).
+        record_header = self.dns_records.horizontalHeader()
+        record_header.setStretchLastSection(False)
+        record_header.setSectionResizeMode(
+            2, QHeaderView.ResizeMode.Stretch)
+        self.dns_records.setColumnWidth(0, 200)   # HostName
+        self.dns_records.setColumnWidth(1, 100)   # RecordType
+        self.dns_records.setColumnWidth(3, 70)    # TTL
         paned.addWidget(self.dns_records)
         paned.setStretchFactor(0, 1)
         paned.setStretchFactor(1, 2)

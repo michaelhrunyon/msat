@@ -281,6 +281,10 @@ class FakeDHCPManager:
         self.calls.append(("remove_reservation",) + args)
         return True
 
+    def remove_lease(self, *args):
+        self.calls.append(("remove_lease",) + args)
+        return True
+
 
 class FakeDNSManager:
     instances = []
@@ -1319,3 +1323,111 @@ def test_dhcp_reservation_context_menu(env, monkeypatch):
     captured = [(a.text(), a.isEnabled()) for a in menus[-1].actions()]
     assert captured == [("Edit Reservation", False),
                         ("Remove Reservation", False)]
+
+
+# ======================================================================
+# Live-test round 2 (Michael's Mac test, Dec 30 2026)
+# ======================================================================
+
+def test_dhcp_remove_lease_flow(env):
+    win = connect(env)
+    dhcp = FakeDHCPManager.instances[-1]
+    win.dhcp_scopes.selectRow(0)
+    assert win.dhcp_leases.rowCount() == 1
+    win.dhcp_leases.selectRow(0)
+    win._dhcp_remove_lease()  # question() defaults to Yes
+    assert ("remove_lease", "10.0.0.0", "00-11-22-33-44-55") in dhcp.calls
+    assert "Removed lease 10.0.0.50." in win.statusBar().currentMessage()
+
+
+def test_dhcp_lease_context_menu(env, monkeypatch):
+    win = connect(env)
+    win.dhcp_scopes.selectRow(0)
+    assert win.dhcp_leases.rowCount() == 1
+    menus = []
+
+    class FakeAction:
+        def __init__(self, text, command):
+            self._text = text
+            self.command = command
+            self._enabled = True
+
+        def text(self):
+            return self._text
+
+        def setEnabled(self, enabled):
+            self._enabled = enabled
+
+        def isEnabled(self):
+            return self._enabled
+
+    class FakeMenu:
+        def __init__(self, parent):
+            self._actions = []
+            menus.append(self)
+
+        def addAction(self, text, command):
+            action = FakeAction(text, command)
+            self._actions.append(action)
+            return action
+
+        def actions(self):
+            return list(self._actions)
+
+        def exec(self, _pos):
+            return None
+
+    monkeypatch.setattr(mw, "QMenu", FakeMenu)
+    rect = win.dhcp_leases.visualRect(
+        win.dhcp_leases.model().index(0, 0))
+    win._dhcp_on_lease_right_click(rect.center())
+    captured = [(a.text(), a.isEnabled()) for a in menus[-1].actions()]
+    assert captured == [("Remove Lease", True)]
+    empty = rect.center()
+    empty.setY(rect.bottom() + 60)
+    win._dhcp_on_lease_right_click(empty)
+    captured = [(a.text(), a.isEnabled()) for a in menus[-1].actions()]
+    assert captured == [("Remove Lease", False)]
+
+
+def test_dhcp_ip_column_widths(env):
+    win = connect(env)
+    # Sized for a full IPv4 address (15 characters).
+    assert win.dhcp_leases.columnWidth(0) == 125
+    assert win.dhcp_reservations.columnWidth(0) == 125
+
+
+def test_dns_columns_and_widths(env):
+    win = connect(env)
+    assert "TimeStamp" not in win.DNS_REC_COLS
+    assert win.dns_records.columnCount() == len(win.DNS_REC_COLS)
+    assert win.dns_zones.columnWidth(0) >= 190     # ZoneName
+    assert win.dns_records.columnWidth(0) >= 190   # HostName
+
+
+def test_reservation_dialogs_min_width(env):
+    win = connect(env)
+    add = dlg_mod.AddReservationDialog(win, "10.0.0.0")
+    edit = dlg_mod.EditReservationDialog(
+        win, "10.0.0.0", {"IPAddress": "10.0.0.60", "Name": "printer",
+                         "ClientId": "AA-BB-CC-DD-EE-FF",
+                         "Description": ""})
+    assert add.minimumWidth() >= 500
+    assert edit.minimumWidth() >= 500
+
+
+def test_appearance_menu_and_persistence(env):
+    win = connect(env)
+    assert set(win._appearance_actions) == {"system", "light", "dark"}
+    # The offscreen platform does not echo Qt's color scheme back,
+    # so what is asserted here is the wiring and the persistence;
+    # the visual switch itself is platform behavior, verified on
+    # Michael's Mac.
+    win._set_appearance("dark")
+    assert win.saved_appearance() == "dark"
+    assert win._appearance_actions["dark"].isChecked()
+    win._set_appearance("light")
+    assert win.saved_appearance() == "light"
+    win._set_appearance("system")
+    assert win.saved_appearance() == "system"
+    assert win._appearance_actions["system"].isChecked()

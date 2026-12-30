@@ -19,6 +19,10 @@ from msat_qt.main_window import QtMainWindow  # noqa: E402
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("MSAT")
+    app.setOrganizationName("MSAT")
+    # Honor the saved appearance choice (View → Appearance) from
+    # the start, before any window exists.
+    QtMainWindow.apply_appearance(QtMainWindow.saved_appearance())
     window = QtMainWindow()
     window.show()
     sys.exit(app.exec())

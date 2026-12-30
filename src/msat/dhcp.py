@@ -123,6 +123,27 @@ class DHCPManager:
         result.check("Remove DHCP reservation")
         return True
 
+    def remove_lease(self, scope_id, client_id):
+        """Delete one lease, identified by ScopeId + ClientId (the
+        UI already confirmed with the user).
+
+        The pairing matters: per Microsoft Learn
+        (Remove-DhcpServerv4Lease), -ScopeId ALONE deletes every
+        lease in the scope, while ScopeId + ClientId deletes only
+        that client's lease. The ClientId is a server-issued value
+        (not user input), so it is quoted but deliberately NOT run
+        through normalize_mac — a lease ClientId is usually a MAC
+        but is not guaranteed to be one.
+        """
+        script = (
+            "$ConfirmPreference = 'None'; "
+            "Remove-DhcpServerv4Lease -ScopeId {} -ClientId {}"
+        ).format(ps_quote(validate_ipv4(scope_id)),
+                 ps_quote(client_id))
+        result = self.client.run_ps(script)
+        result.check("Remove DHCP lease")
+        return True
+
     def update_reservation(self, scope_id, old_mac_address, ip_address,
                            mac_address, name, description=None,
                            old_ip_address=None, old_name=None,
