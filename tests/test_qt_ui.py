@@ -1202,3 +1202,120 @@ def test_disconnect_clears_all_tabs(env):
     assert win.conn_status.text() == "Not connected"
     assert not win.creds.is_set
     assert win.statusBar().currentMessage() == "Disconnected."
+
+
+# ======================================================================
+# Live-test fixes (Michael's Mac test, Dec 30 2026)
+# ======================================================================
+
+def test_ad_search_real_click_selects_object(env):
+    """A genuine mouse click on a search result (press + release
+    through the event loop, not a direct handler call) navigates
+    to the containing OU with the object selected, current, and
+    the list focused so the selection is plainly visible."""
+    win = connect(env)
+    win.ad_search.entry.setText("alice")
+    win._ad_apply_filter()
+    assert win._ad_search_results is not None
+    rect = win.ad_table.visualRect(win.ad_table.model().index(0, 0))
+    QTest.mouseClick(win.ad_table.viewport(), Qt.MouseButton.LeftButton,
+                     pos=rect.center())
+    QApplication.processEvents()
+    assert win._ad_search_results is None
+    assert win._ad_current_dn == OU_USERS
+    row = win._row_at(win.ad_table.currentRow())
+    assert row is not None and row["dn"] == USER1
+    assert win.ad_table.hasFocus()
+
+
+def test_dns_and_info_layouts_do_not_spread(env):
+    """Regression: plain labels and the search row in the DNS and
+    Info tab layouts grew to absorb the tabs' surplus height,
+    pushing the content down the window (Michael's screenshots)."""
+    win = connect(env)
+    win.resize(1500, 1300)
+    win.show()
+    app = QApplication.instance()
+    app.processEvents()
+    idx = {win.tabs.tabText(i): i for i in range(win.tabs.count())}
+    win.tabs.setCurrentIndex(idx["DNS"])
+    app.processEvents()
+    assert win.dns_note.height() < 40
+    assert win._dns_search.height() < 40
+    assert win.dns_zones.height() > 600
+    win.tabs.setCurrentIndex(idx["Directory Info"])
+    app.processEvents()
+    assert win.info_text.geometry().y() < 120
+    assert win.info_sites.height() > 400
+
+
+def test_column_widths_ad_and_dhcp(env):
+    win = connect(env)
+    # AD list: Name wide, Locked narrow.
+    assert win.ad_table.columnWidth(0) >= 250
+    assert win.ad_table.columnWidth(4) <= 80
+    # DHCP scopes: ScopeId wide, LeaseDuration (last column) narrow.
+    assert win.dhcp_scopes.columnWidth(0) >= 140
+    assert win.dhcp_scopes.columnWidth(6) <= 130
+
+
+def test_dhcp_panels_in_vertical_splitter(env):
+    win = connect(env)
+    assert win.dhcp_vsplit.orientation() == Qt.Orientation.Vertical
+    assert win.dhcp_vsplit.widget(0) is win.dhcp_scopes
+
+
+def test_dhcp_reservation_context_menu(env, monkeypatch):
+    win = connect(env)
+    win.dhcp_scopes.selectRow(0)
+    assert win.dhcp_reservations.rowCount() == 1
+    # QMenu.exec is a Shiboken method and cannot be monkeypatched,
+    # so the QMenu name in the window module is swapped for a
+    # recording fake (the same pattern as the backend fakes).
+    menus = []
+
+    class FakeAction:
+        def __init__(self, text, command):
+            self._text = text
+            self.command = command
+            self._enabled = True
+
+        def text(self):
+            return self._text
+
+        def setEnabled(self, enabled):
+            self._enabled = enabled
+
+        def isEnabled(self):
+            return self._enabled
+
+    class FakeMenu:
+        def __init__(self, parent):
+            self._actions = []
+            menus.append(self)
+
+        def addAction(self, text, command):
+            action = FakeAction(text, command)
+            self._actions.append(action)
+            return action
+
+        def actions(self):
+            return list(self._actions)
+
+        def exec(self, _pos):
+            return None
+
+    monkeypatch.setattr(mw, "QMenu", FakeMenu)
+    rect = win.dhcp_reservations.visualRect(
+        win.dhcp_reservations.model().index(0, 0))
+    win._dhcp_on_reservation_right_click(rect.center())
+    captured = [(a.text(), a.isEnabled()) for a in menus[-1].actions()]
+    assert captured == [("Edit Reservation", True),
+                        ("Remove Reservation", True)]
+    # A right-click on empty space offers the actions disabled.
+    empty = rect.center()
+    empty.setY(rect.bottom() + 60)
+    win._dhcp_on_reservation_right_click(empty)
+    captured = [(a.text(), a.isEnabled()) for a in menus[-1].actions()]
+    assert captured == [("Edit Reservation", False),
+                        ("Remove Reservation", False)]

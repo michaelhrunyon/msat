@@ -16,9 +16,10 @@ thread-safe in this codebase.
 
 from PySide6.QtCore import QEvent, QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
-    QTableWidget, QTableWidgetItem, QTabWidget, QTextEdit, QTreeWidget,
+    QAbstractItemView, QApplication, QComboBox, QHBoxLayout,
+    QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
+    QPushButton, QSizePolicy, QSplitter, QTableWidget,
+    QTableWidgetItem, QTabWidget, QTextEdit, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -62,6 +63,15 @@ def _dn_label(dn):
     if "=" in first:
         return first.split("=", 1)[1].replace("\\,", ",")
     return first
+
+
+def _dn_key(dn):
+    """Comparison key for DNs: case-insensitive, and tolerant of
+    spacing differences after commas (the same object can come
+    back from a search and a container listing with cosmetically
+    different DN strings)."""
+    parts = [p.strip() for p in (dn or "").split(",")]
+    return ",".join(parts).lower()
 
 
 def _make_table(columns):
@@ -112,6 +122,11 @@ class _SearchRow(QWidget):
 
     def __init__(self, parent, on_change):
         super().__init__(parent)
+        # One line tall, always: without this, a QVBoxLayout can
+        # hand the row a share of the tab's surplus height (the
+        # DNS/Info spreading bug Michael hit on his Mac).
+        self.setSizePolicy(QSizePolicy.Policy.Preferred,
+                           QSizePolicy.Policy.Fixed)
         self._on_change = on_change
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -877,6 +892,16 @@ class QtMainWindow(QMainWindow):
             Qt.ContextMenuPolicy.CustomContextMenu)
         self.ad_table.customContextMenuRequested.connect(
             self._ad_on_table_right_click)
+        # Column sizing: Name wide enough for real object names,
+        # Locked narrow (it only ever holds "Yes"), Description
+        # takes whatever space is left.
+        ad_header = self.ad_table.horizontalHeader()
+        ad_header.setStretchLastSection(False)
+        ad_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.ad_table.setColumnWidth(0, 280)   # Name
+        self.ad_table.setColumnWidth(1, 110)   # Type
+        self.ad_table.setColumnWidth(3, 110)   # Status
+        self.ad_table.setColumnWidth(4, 64)    # Locked
         right_layout.addWidget(self.ad_table)
         splitter.addWidget(right)
         splitter.setStretchFactor(0, 1)
@@ -1144,7 +1169,7 @@ class QtMainWindow(QMainWindow):
             target = self._just_navigated_dn
             self._just_navigated_dn = None
             for candidate in self._ad_display:
-                if candidate["dn"] == target:
+                if _dn_key(candidate["dn"]) == _dn_key(target):
                     row = candidate
                     break
         if row is None:
@@ -1190,9 +1215,19 @@ class QtMainWindow(QMainWindow):
         self._just_navigated_dn = dn
         if dn != target_dn:
             for r, item_row in enumerate(self._ad_display):
-                if item_row["dn"].lower() == dn.lower():
+                if _dn_key(item_row["dn"]) == _dn_key(dn):
+                    self.ad_table.setCurrentCell(r, 0)
                     self.ad_table.selectRow(r)
+                    item = self.ad_table.item(r, 0)
+                    if item is not None:
+                        # The object may sit far down a large
+                        # container's list: bring it into view, or
+                        # the selection exists but cannot be seen.
+                        self.ad_table.scrollToItem(item)
                     break
+            # The list takes focus so the selection renders in the
+            # active palette (an unfocused table shows it muted).
+            self.ad_table.setFocus()
         self._ad_update_action_buttons()
 
     def _ad_on_table_right_click(self, pos):
@@ -1525,6 +1560,8 @@ class QtMainWindow(QMainWindow):
         note_font = self.dhcp_note.font()
         note_font.setItalic(True)
         self.dhcp_note.setFont(note_font)
+        self.dhcp_note.setSizePolicy(QSizePolicy.Policy.Preferred,
+                                     QSizePolicy.Policy.Maximum)
         layout.addWidget(self.dhcp_note)
         # Shown only when the connected server has no DHCP role:
         # pick which detected DHCP server to manage. Hidden
@@ -1566,10 +1603,23 @@ class QtMainWindow(QMainWindow):
         self._dhcp_search = _SearchRow(tab, self._dhcp_apply_filter)
         layout.addWidget(self._dhcp_search)
 
+        # Scopes above, leases/reservations below, in a vertical
+        # splitter so the boundary can be dragged without resizing
+        # the window.
+        self.dhcp_vsplit = QSplitter(Qt.Orientation.Vertical)
         self.dhcp_scopes = _make_table(self.DHCP_SCOPE_COLS)
         self.dhcp_scopes.itemSelectionChanged.connect(
             self._dhcp_on_scope_select)
-        layout.addWidget(self.dhcp_scopes)
+        # ScopeId wide enough for the full address, LeaseDuration
+        # narrow; Name takes whatever space is left.
+        scope_header = self.dhcp_scopes.horizontalHeader()
+        scope_header.setStretchLastSection(False)
+        scope_header.setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch)
+        for col, width in ((0, 150), (2, 120), (3, 80), (4, 130),
+                           (5, 130), (6, 110)):
+            self.dhcp_scopes.setColumnWidth(col, width)
+        self.dhcp_vsplit.addWidget(self.dhcp_scopes)
 
         paned = QSplitter(Qt.Orientation.Horizontal)
         lease_frame = QWidget()
@@ -1586,9 +1636,16 @@ class QtMainWindow(QMainWindow):
         self.dhcp_reservations = _make_table(self.DHCP_RES_COLS)
         self.dhcp_reservations.cellDoubleClicked.connect(
             lambda _r, _c: self._dhcp_edit_reservation())
+        self.dhcp_reservations.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu)
+        self.dhcp_reservations.customContextMenuRequested.connect(
+            self._dhcp_on_reservation_right_click)
         res_layout.addWidget(self.dhcp_reservations)
         paned.addWidget(res_frame)
-        layout.addWidget(paned)
+        self.dhcp_vsplit.addWidget(paned)
+        self.dhcp_vsplit.setStretchFactor(0, 3)
+        self.dhcp_vsplit.setStretchFactor(1, 2)
+        layout.addWidget(self.dhcp_vsplit, 1)
 
         self._dhcp_current_scope = None
         # Canonical rows; the search box filters the displayed
@@ -1669,17 +1726,47 @@ class QtMainWindow(QMainWindow):
         if dhcp is None:
             return
         self._dhcp_current_scope = scope_id
+        # Paint the scope row's new highlight before the blocking
+        # WinRM calls, so the click registers immediately; the
+        # wait cursor then covers the load itself.
+        self.dhcp_scopes.repaint()
+        QApplication.processEvents()
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            leases = dhcp.list_leases(scope_id)
-            reservations = dhcp.list_reservations(scope_id)
-        except Exception as exc:  # noqa: BLE001
-            self._error(exc)
-            return
-        self._dhcp_leases_rows = leases
-        self._dhcp_reservations_rows = reservations
-        self._dhcp_apply_filter()
-        self.set_status("Scope {}: {} lease(s), {} reservation(s).".format(
-            scope_id, len(leases), len(reservations)))
+            try:
+                leases = dhcp.list_leases(scope_id)
+                reservations = dhcp.list_reservations(scope_id)
+            except Exception as exc:  # noqa: BLE001
+                self._error(exc)
+                return
+            self._dhcp_leases_rows = leases
+            self._dhcp_reservations_rows = reservations
+            self._dhcp_apply_filter()
+            self.set_status(
+                "Scope {}: {} lease(s), {} reservation(s).".format(
+                    scope_id, len(leases), len(reservations)))
+        finally:
+            QApplication.restoreOverrideCursor()
+
+    def _dhcp_on_reservation_right_click(self, pos):
+        """Right-click on the reservations table: select the row
+        under the cursor, then offer the reservation actions —
+        the same handlers as the toolbar buttons."""
+        row_index = self.dhcp_reservations.rowAt(pos.y())
+        if row_index >= 0:
+            self.dhcp_reservations.selectRow(row_index)
+        else:
+            self.dhcp_reservations.clearSelection()
+            self.dhcp_reservations.setCurrentItem(None)
+        has_reservation = self._dhcp_selected_reservation() is not None
+        menu = QMenu(self)
+        edit_action = menu.addAction("Edit Reservation",
+                                     self._dhcp_edit_reservation)
+        edit_action.setEnabled(has_reservation)
+        remove_action = menu.addAction("Remove Reservation",
+                                       self._dhcp_remove_reservation)
+        remove_action.setEnabled(has_reservation)
+        menu.exec(self.dhcp_reservations.viewport().mapToGlobal(pos))
 
     def _dhcp_on_scope_select(self):
         r = self.dhcp_scopes.currentRow()
@@ -1821,6 +1908,8 @@ class QtMainWindow(QMainWindow):
         note_font = self.dns_note.font()
         note_font.setItalic(True)
         self.dns_note.setFont(note_font)
+        self.dns_note.setSizePolicy(QSizePolicy.Policy.Preferred,
+                                    QSizePolicy.Policy.Maximum)
         layout.addWidget(self.dns_note)
         toolbar = QHBoxLayout()
         self.dns_toolbar_buttons = []
@@ -1852,7 +1941,7 @@ class QtMainWindow(QMainWindow):
         paned.addWidget(self.dns_records)
         paned.setStretchFactor(0, 1)
         paned.setStretchFactor(1, 2)
-        layout.addWidget(paned)
+        layout.addWidget(paned, 1)
 
         self._dns_current_zone = None
         # Canonical rows; the search box filters the displayed
@@ -1923,15 +2012,24 @@ class QtMainWindow(QMainWindow):
         if not zone or self.dns is None:
             return
         self._dns_current_zone = zone
+        # Paint the zone row's new highlight before the blocking
+        # WinRM call, so the click registers immediately; the
+        # wait cursor then covers the load itself.
+        self.dns_zones.repaint()
+        QApplication.processEvents()
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            records = self.dns.list_records(zone)
-        except Exception as exc:  # noqa: BLE001
-            self._error(exc)
-            return
-        self._dns_records_rows = records
-        self._dns_apply_filter()
-        self.set_status("Zone {}: {} record(s).".format(zone,
-                                                        len(records)))
+            try:
+                records = self.dns.list_records(zone)
+            except Exception as exc:  # noqa: BLE001
+                self._error(exc)
+                return
+            self._dns_records_rows = records
+            self._dns_apply_filter()
+            self.set_status("Zone {}: {} record(s).".format(
+                zone, len(records)))
+        finally:
+            QApplication.restoreOverrideCursor()
 
     def _dns_on_zone_select(self):
         r = self.dns_zones.currentRow()
@@ -2057,7 +2155,10 @@ class QtMainWindow(QMainWindow):
         toolbar.addStretch()
         layout.addLayout(toolbar)
 
-        layout.addWidget(QLabel("Forest / Domain"))
+        forest_label = QLabel("Forest / Domain")
+        forest_label.setSizePolicy(QSizePolicy.Policy.Preferred,
+                                   QSizePolicy.Policy.Maximum)
+        layout.addWidget(forest_label)
         self.info_text = QTextEdit()
         self.info_text.setReadOnly(True)
         self.info_text.setMaximumHeight(170)
@@ -2079,7 +2180,7 @@ class QtMainWindow(QMainWindow):
         self.info_trusts = _make_table(["Name", "Direction", "Type"])
         trusts_layout.addWidget(self.info_trusts)
         paned.addWidget(trusts_frame)
-        layout.addWidget(paned)
+        layout.addWidget(paned, 1)
         return tab
 
     def _info_refresh(self, quiet=False):
