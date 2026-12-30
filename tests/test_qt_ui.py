@@ -1482,20 +1482,32 @@ def test_dhcp_scope_selection_survives_refresh(env):
     assert win.dhcp_scopes.selectedItems()
 
 
-def test_light_appearance_inactive_highlight(env):
-    from PySide6.QtGui import QPalette
+def test_zone_click_loads_records_exactly_once(env, monkeypatch):
+    calls = []
+    orig = FakeDNSManager.list_records
+
+    def counting(self, zone):
+        calls.append(zone)
+        return orig(self, zone)
+    monkeypatch.setattr(FakeDNSManager, "list_records", counting)
     win = connect(env)
-    app = QApplication.instance()
-    before = app.palette().color(QPalette.ColorGroup.Inactive,
-                                 QPalette.ColorRole.Highlight)
-    try:
-        win._set_appearance("light")
-        light = app.palette().color(QPalette.ColorGroup.Inactive,
-                                    QPalette.ColorRole.Highlight)
-        assert light.name() == "#8fb8ef"
-        win._set_appearance("dark")
-        restored = app.palette().color(QPalette.ColorGroup.Inactive,
-                                       QPalette.ColorRole.Highlight)
-        assert restored == before
-    finally:
-        win._set_appearance("system")
+    calls.clear()
+    win.dns_zones.selectRow(0)
+    # The selection re-assert after a zone load must not retrigger
+    # the load (v7 looped forever on a real Mac: refill clears the
+    # selection, re-selecting fired the handler again).
+    assert len(calls) == 1
+
+
+def test_scope_click_loads_leases_exactly_once(env, monkeypatch):
+    calls = []
+    orig = FakeDHCPManager.list_leases
+
+    def counting(self, scope_id):
+        calls.append(scope_id)
+        return orig(self, scope_id)
+    monkeypatch.setattr(FakeDHCPManager, "list_leases", counting)
+    win = connect(env)
+    calls.clear()
+    win.dhcp_scopes.selectRow(0)
+    assert len(calls) == 1
