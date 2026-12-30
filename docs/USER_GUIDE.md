@@ -7,9 +7,13 @@
 > boxes have a **Clear** button instead of a × button, and the
 > status-bar highlight is a plain background colour. The Qt front
 > end also adds a **View → Appearance** menu (System / Light /
-> Dark; the choice is remembered between launches). Everything
-> else — fields, validation, dialogs, shortcuts — works as
-> described below.
+> Dark; the choice is remembered between launches). In the Qt
+> front end the AD, DHCP and DNS tables are sortable: rows show
+> in first-column A–Z order by default, clicking a column header
+> sorts by that column, and clicking it again reverses the
+> order (number runs compare numerically, so IP addresses sort
+> by octet). Everything else — fields, validation, dialogs,
+> shortcuts — works as described below.
 
 ## Connecting
 

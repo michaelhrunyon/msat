@@ -14,6 +14,8 @@ on the UI thread, the same model as the Tk app — ldap3 is not
 thread-safe in this codebase.
 """
 
+import re
+
 from PySide6.QtCore import QEvent, QSettings, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
@@ -163,6 +165,21 @@ def _empty_table(table):
     table.setRowCount(0)
 
 
+_NATURAL_SPLIT = re.compile(r"(\d+)")
+
+
+def _natural_key(value):
+    """Sort key for table columns: case-insensitive, with runs of
+    digits compared as numbers — 'host9' sorts before 'host10',
+    and 192.168.0.9 before 192.168.0.100 (the DHCP tables are
+    mostly IP addresses, where a plain text sort puts .100
+    before .99)."""
+    text = "" if value is None else str(value)
+    return tuple(
+        (0, int(part)) if part.isdigit() else (1, part.casefold())
+        for part in _NATURAL_SPLIT.split(text))
+
+
 def _filter_rows(rows, columns, search_text):
     """Rows whose any displayed value contains the search text."""
     needle = (search_text or "").strip().lower()
@@ -240,6 +257,10 @@ class QtMainWindow(QMainWindow):
         self._dhcp_enabled = True
         self._dhcp_candidates = []
         self._role_notes = {}       # "dns"/"dhcp" -> why the tab is gated
+        # Column sorting: table key -> [column index, ascending].
+        # Tables always display in this order (default: first
+        # column, A-Z); clicking a header flips or changes it.
+        self._sort = {}
 
         self._build_menu()
         self._build_connection_bar()
@@ -962,6 +983,123 @@ class QtMainWindow(QMainWindow):
     # AD Users & Computers
     # ======================================================================
 
+    AD_COLS = ("Name", "Type", "Description", "Status", "Locked")
+
+    # -- column sorting (AD / DHCP / DNS tables) ----------------
+    #
+    # Sorting is applied to the DATA before a refill, never with
+    # the table widget's own sorting: the selection handlers index
+    # the display lists by row, so widget order and list order
+    # must never diverge. Default order is the first column, A-Z
+    # (Michael's live-test request); clicking a header flips the
+    # direction or moves the sort to that column.
+
+    def _sort_state(self, key):
+        return self._sort.setdefault(key, [0, True])
+
+    def _sorted_rows(self, key, rows, columns, value_of=None):
+        col, ascending = self._sort_state(key)
+        col_name = columns[col]
+        if value_of is None:
+            def value_of(row, name):
+                return row.get(name, "")
+        return sorted(
+            rows,
+            key=lambda row: _natural_key(value_of(row, col_name)),
+            reverse=not ascending)
+
+    def _wire_sorting(self, key, table):
+        header = table.horizontalHeader()
+        header.setSectionsClickable(True)
+        header.setSortIndicatorShown(True)
+        header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
+        header.sectionClicked.connect(
+            lambda idx, k=key, t=table:
+                self._on_header_clicked(k, t, idx))
+
+    def _on_header_clicked(self, key, table, idx):
+        state = self._sort_state(key)
+        if state[0] == idx:
+            state[1] = not state[1]
+        else:
+            state[0], state[1] = idx, True
+        table.horizontalHeader().setSortIndicator(
+            idx, Qt.SortOrder.AscendingOrder if state[1]
+            else Qt.SortOrder.DescendingOrder)
+        # Refill through the owning tab's normal filter pass (it
+        # applies the new order), then restore the selection the
+        # refill destroyed.
+        if key == "ad":
+            row = self._row_at(self.ad_table.currentRow())
+            dn = row["dn"] if row is not None else None
+            self._ad_apply_filter()
+            if dn:
+                for r in range(self.ad_table.rowCount()):
+                    item = self.ad_table.item(r, 0)
+                    if item is not None and item.data(
+                            Qt.ItemDataRole.UserRole) == dn:
+                        with QSignalBlocker(self.ad_table):
+                            self.ad_table.selectRow(r)
+                        break
+        elif key == "dhcp_scopes":
+            self._dhcp_apply_filter()
+            self._dhcp_reselect_scope()
+        elif key in ("dhcp_leases", "dhcp_reservations"):
+            client_id = self._dhcp_selected_client_id(key)
+            self._dhcp_apply_filter()
+            self._dhcp_reselect_by_client_id(key, client_id)
+        elif key == "dns_zones":
+            self._dns_apply_filter()
+            self._dns_reselect_zone()
+        elif key == "dns_records":
+            self._dns_apply_filter()
+
+    def _dhcp_selected_client_id(self, key):
+        rows = self._dhcp_display[
+            "leases" if key == "dhcp_leases" else "reservations"]
+        table = (self.dhcp_leases if key == "dhcp_leases"
+                 else self.dhcp_reservations)
+        r = table.currentRow()
+        if 0 <= r < len(rows):
+            return rows[r].get("ClientId")
+        return None
+
+    def _dhcp_reselect_by_client_id(self, key, client_id):
+        if not client_id:
+            return
+        rows = self._dhcp_display[
+            "leases" if key == "dhcp_leases" else "reservations"]
+        table = (self.dhcp_leases if key == "dhcp_leases"
+                 else self.dhcp_reservations)
+        for r, row in enumerate(rows):
+            if row.get("ClientId") == client_id:
+                with QSignalBlocker(table):
+                    table.selectRow(r)
+                break
+
+    def _dhcp_reselect_scope(self):
+        """Re-assert the current scope's row selection after a
+        refill destroyed it (signal-blocked: an unblocked
+        selectRow would fire the selection handler and reload the
+        scope in a loop)."""
+        if not self._dhcp_current_scope:
+            return
+        for r, row in enumerate(self._dhcp_display["scopes"]):
+            if row.get("ScopeId") == self._dhcp_current_scope:
+                with QSignalBlocker(self.dhcp_scopes):
+                    self.dhcp_scopes.selectRow(r)
+                break
+
+    def _dns_reselect_zone(self):
+        """Same as _dhcp_reselect_scope, for the zones table."""
+        if not self._dns_current_zone:
+            return
+        for r, row in enumerate(self._dns_display["zones"]):
+            if row.get("ZoneName") == self._dns_current_zone:
+                with QSignalBlocker(self.dns_zones):
+                    self.dns_zones.selectRow(r)
+                break
+
     def _build_ad_tab(self):
         tab = QWidget()
         layout = QVBoxLayout(tab)
@@ -1017,8 +1155,8 @@ class QtMainWindow(QMainWindow):
         # subtree search from the selected node (see _ad_apply_filter).
         self.ad_search = _SearchRow(right, self._ad_apply_filter)
         right_layout.addWidget(self.ad_search)
-        self.ad_table = _make_table(
-            ["Name", "Type", "Description", "Status", "Locked"])
+        self.ad_table = _make_table(list(self.AD_COLS))
+        self._wire_sorting("ad", self.ad_table)
         self.ad_table.cellClicked.connect(self._ad_on_table_clicked)
         self.ad_table.cellDoubleClicked.connect(
             self._ad_on_table_double_clicked)
@@ -1188,14 +1326,17 @@ class QtMainWindow(QMainWindow):
                 "Locked": locked}
 
     def _ad_fill_table(self, rows):
+        rows = self._sorted_rows(
+            "ad", list(rows), self.AD_COLS,
+            value_of=lambda child, name:
+                self._ad_row_values(child)[name])
         self._ad_display = list(rows)
         self.ad_table.setRowCount(0)
         for child in rows:
             values = self._ad_row_values(child)
             r = self.ad_table.rowCount()
             self.ad_table.insertRow(r)
-            for c, col in enumerate(
-                    ("Name", "Type", "Description", "Status", "Locked")):
+            for c, col in enumerate(self.AD_COLS):
                 cell = QTableWidgetItem(values[col])
                 if c == 0:
                     cell.setData(Qt.ItemDataRole.UserRole, child["dn"])
@@ -1745,6 +1886,7 @@ class QtMainWindow(QMainWindow):
         # the window.
         self.dhcp_vsplit = QSplitter(Qt.Orientation.Vertical)
         self.dhcp_scopes = _make_table(self.DHCP_SCOPE_COLS)
+        self._wire_sorting("dhcp_scopes", self.dhcp_scopes)
         self.dhcp_scopes.itemSelectionChanged.connect(
             self._dhcp_on_scope_select)
         # ScopeId wide enough for the full address, LeaseDuration
@@ -1764,6 +1906,7 @@ class QtMainWindow(QMainWindow):
         lease_layout.setContentsMargins(0, 0, 0, 0)
         lease_layout.addWidget(QLabel("Leases"))
         self.dhcp_leases = _make_table(self.DHCP_LEASE_COLS)
+        self._wire_sorting("dhcp_leases", self.dhcp_leases)
         # An IPv4 address is at most 15 characters; size the
         # column for it instead of letting it truncate.
         self.dhcp_leases.setColumnWidth(0, 125)
@@ -1778,6 +1921,7 @@ class QtMainWindow(QMainWindow):
         res_layout.setContentsMargins(0, 0, 0, 0)
         res_layout.addWidget(QLabel("Reservations"))
         self.dhcp_reservations = _make_table(self.DHCP_RES_COLS)
+        self._wire_sorting("dhcp_reservations", self.dhcp_reservations)
         self.dhcp_reservations.setColumnWidth(0, 125)  # IPAddress
         self.dhcp_reservations.cellDoubleClicked.connect(
             lambda _r, _c: self._dhcp_edit_reservation())
@@ -1807,18 +1951,27 @@ class QtMainWindow(QMainWindow):
         search = self._dhcp_search.text()
         self._dhcp_display["scopes"] = _fill_table(
             self.dhcp_scopes,
-            _filter_rows(self._dhcp_scopes_rows, self.DHCP_SCOPE_COLS,
-                         search),
+            self._sorted_rows(
+                "dhcp_scopes",
+                _filter_rows(self._dhcp_scopes_rows, self.DHCP_SCOPE_COLS,
+                             search),
+                self.DHCP_SCOPE_COLS),
             self.DHCP_SCOPE_COLS)
         self._dhcp_display["leases"] = _fill_table(
             self.dhcp_leases,
-            _filter_rows(self._dhcp_leases_rows, self.DHCP_LEASE_COLS,
-                         search),
+            self._sorted_rows(
+                "dhcp_leases",
+                _filter_rows(self._dhcp_leases_rows, self.DHCP_LEASE_COLS,
+                             search),
+                self.DHCP_LEASE_COLS),
             self.DHCP_LEASE_COLS)
         self._dhcp_display["reservations"] = _fill_table(
             self.dhcp_reservations,
-            _filter_rows(self._dhcp_reservations_rows, self.DHCP_RES_COLS,
-                         search),
+            self._sorted_rows(
+                "dhcp_reservations",
+                _filter_rows(self._dhcp_reservations_rows,
+                             self.DHCP_RES_COLS, search),
+                self.DHCP_RES_COLS),
             self.DHCP_RES_COLS)
 
     def _dhcp_refresh(self, quiet=False):
@@ -1889,15 +2042,8 @@ class QtMainWindow(QMainWindow):
             self._dhcp_apply_filter()
             # Re-assert the scope row's selection, matching the
             # DNS zone behaviour: a loaded scope stays visibly
-            # selected. Signal-blocked for the same reason as the
-            # zone re-assert (an unblocked selectRow would fire
-            # the selection handler and reload the scope in a
-            # loop).
-            for r, row in enumerate(self._dhcp_display["scopes"]):
-                if row.get("ScopeId") == scope_id:
-                    with QSignalBlocker(self.dhcp_scopes):
-                        self.dhcp_scopes.selectRow(r)
-                    break
+            # selected.
+            self._dhcp_reselect_scope()
             self.set_status(
                 "Scope {}: {} lease(s), {} reservation(s).".format(
                     scope_id, len(leases), len(reservations)))
@@ -2141,6 +2287,7 @@ class QtMainWindow(QMainWindow):
 
         paned = QSplitter(Qt.Orientation.Horizontal)
         self.dns_zones = _make_table(self.DNS_ZONE_COLS)
+        self._wire_sorting("dns_zones", self.dns_zones)
         self.dns_zones.itemSelectionChanged.connect(
             self._dns_on_zone_select)
         # ZoneName wide enough for reverse-lookup zone names;
@@ -2154,6 +2301,7 @@ class QtMainWindow(QMainWindow):
         self.dns_zones.setColumnWidth(3, 125)   # IsReverseLookupZone
         paned.addWidget(self.dns_zones)
         self.dns_records = _make_table(self.DNS_REC_COLS)
+        self._wire_sorting("dns_records", self.dns_records)
         self.dns_records.cellDoubleClicked.connect(
             lambda _r, _c: self._dns_edit_record())
         # HostName wide, Data takes the slack (the TimeStamp
@@ -2184,12 +2332,19 @@ class QtMainWindow(QMainWindow):
         search = self._dns_search.text()
         self._dns_display["zones"] = _fill_table(
             self.dns_zones,
-            _filter_rows(self._dns_zones_rows, self.DNS_ZONE_COLS, search),
+            self._sorted_rows(
+                "dns_zones",
+                _filter_rows(self._dns_zones_rows, self.DNS_ZONE_COLS,
+                             search),
+                self.DNS_ZONE_COLS),
             self.DNS_ZONE_COLS)
         self._dns_display["records"] = _fill_table(
             self.dns_records,
-            _filter_rows(self._dns_records_rows, self.DNS_REC_COLS,
-                         search),
+            self._sorted_rows(
+                "dns_records",
+                _filter_rows(self._dns_records_rows, self.DNS_REC_COLS,
+                             search),
+                self.DNS_REC_COLS),
             self.DNS_REC_COLS)
 
     def _dns_refresh(self, quiet=False):
@@ -2256,17 +2411,8 @@ class QtMainWindow(QMainWindow):
             # Re-assert the zone row's selection: the refresh
             # must never leave the clicked zone looking unselected
             # (Michael's live-test note — the highlight was
-            # inconsistent after a zone loaded). The blocker is
-            # essential: the refill cleared the selection, so an
-            # unblocked selectRow fires itemSelectionChanged and
-            # the handler reloads the zone — which refills and
-            # re-selects again, looping forever (482 loads from
-            # one click in the regression test).
-            for r, row in enumerate(self._dns_display["zones"]):
-                if row.get("ZoneName") == zone:
-                    with QSignalBlocker(self.dns_zones):
-                        self.dns_zones.selectRow(r)
-                    break
+            # inconsistent after a zone loaded).
+            self._dns_reselect_zone()
             self.set_status("Zone {}: {} record(s).".format(
                 zone, len(records)))
         finally:

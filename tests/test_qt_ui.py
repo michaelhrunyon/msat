@@ -9,6 +9,7 @@ boxes are recorded instead of shown.
 """
 
 import os
+import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -1058,8 +1059,11 @@ def test_dns_tab_flow(env, monkeypatch, messages):
     win._dns_add_record()
     assert ("add_a_record", "example.local", "web", "10.0.0.9",
             None) in dns.calls
-    # Edit the MX record.
-    win.dns_records.selectRow(1)
+    # Edit the MX record. (Rows display sorted A-Z by HostName,
+    # so select by name, not by a fixed row.)
+    for r in range(win.dns_records.rowCount()):
+        if win.dns_records.item(r, 0).text() == "mail":
+            win.dns_records.selectRow(r)
     _with_fake_dialog(monkeypatch, "EditRecordDialog", {
         "type": "MX", "name": "mail", "data": "mail2.example.local",
         "preference": 20, "ttl": 7200})
@@ -1068,7 +1072,9 @@ def test_dns_tab_flow(env, monkeypatch, messages):
             "mail.example.local", "mail2.example.local", 20,
             7200) in dns.calls
     # Remove the A record.
-    win.dns_records.selectRow(0)
+    for r in range(win.dns_records.rowCount()):
+        if win.dns_records.item(r, 0).text() == "www":
+            win.dns_records.selectRow(r)
     win._dns_remove_record()
     assert ("remove_record", "example.local", "www", "A",
             "10.0.0.5") in dns.calls
@@ -1538,3 +1544,100 @@ def test_disconnect_leaves_no_current_cell(env):
         assert table.rowCount() == 0
         assert table.currentItem() is None
         assert table.currentRow() == -1
+
+
+# -- column sorting -------------------------------------------------------
+
+def _col_texts(table, col=0):
+    return [table.item(r, col).text() for r in range(table.rowCount())]
+
+
+def test_ad_list_defaults_to_a_z_and_header_flips(env):
+    win = connect(env)
+    names = _col_texts(win.ad_table)
+    assert len(names) > 1
+    assert names == sorted(names, key=mw._natural_key)
+    # Select the last row, then flip the sort: the same object
+    # must still be selected afterwards (by DN, not by row).
+    last = win.ad_table.rowCount() - 1
+    dn = win.ad_table.item(last, 0).data(Qt.ItemDataRole.UserRole)
+    win.ad_table.selectRow(last)
+    win.ad_table.horizontalHeader().sectionClicked.emit(0)
+    flipped = _col_texts(win.ad_table)
+    assert flipped == list(reversed(names))
+    current = win.ad_table.currentItem()
+    assert current is not None
+    assert current.data(Qt.ItemDataRole.UserRole) == dn
+    # Clicking again flips back.
+    win.ad_table.horizontalHeader().sectionClicked.emit(0)
+    assert _col_texts(win.ad_table) == names
+
+
+def test_dhcp_leases_sort_ips_naturally(env, monkeypatch):
+    leases = [
+        {"IPAddress": "10.0.0.100", "HostName": "ws100",
+         "ClientId": "00-00-00-00-00-64", "AddressState": "Active",
+         "LeaseExpiryTime": "", "ClientType": "Dhcp"},
+        {"IPAddress": "10.0.0.9", "HostName": "ws9",
+         "ClientId": "00-00-00-00-00-09", "AddressState": "Active",
+         "LeaseExpiryTime": "", "ClientType": "Dhcp"},
+        {"IPAddress": "10.0.0.50", "HostName": "ws50",
+         "ClientId": "00-00-00-00-00-32", "AddressState": "Active",
+         "LeaseExpiryTime": "", "ClientType": "Dhcp"},
+    ]
+    monkeypatch.setattr(
+        sys.modules[__name__], "LEASES", leases)
+    win = connect(env)
+    win.dhcp_scopes.selectRow(0)
+    # A plain text sort would put .100 first; the natural sort
+    # compares octets as numbers.
+    assert _col_texts(win.dhcp_leases) == [
+        "10.0.0.9", "10.0.0.50", "10.0.0.100"]
+
+
+def test_dns_zone_sort_keeps_selection(env, monkeypatch):
+    zones = [
+        {"ZoneName": "zeta.local", "ZoneType": "Primary",
+         "IsDsIntegrated": True, "IsReverseLookupZone": False,
+         "DynamicUpdate": "Secure"},
+        {"ZoneName": "alpha.local", "ZoneType": "Primary",
+         "IsDsIntegrated": True, "IsReverseLookupZone": False,
+         "DynamicUpdate": "Secure"},
+        {"ZoneName": "mid.local", "ZoneType": "Primary",
+         "IsDsIntegrated": True, "IsReverseLookupZone": False,
+         "DynamicUpdate": "Secure"},
+    ]
+    monkeypatch.setattr(sys.modules[__name__], "ZONES", zones)
+    win = connect(env)
+    assert _col_texts(win.dns_zones) == [
+        "alpha.local", "mid.local", "zeta.local"]
+    win.dns_zones.selectRow(0)  # alpha
+    assert win._dns_current_zone == "alpha.local"
+    win.dns_zones.horizontalHeader().sectionClicked.emit(0)
+    assert _col_texts(win.dns_zones) == [
+        "zeta.local", "mid.local", "alpha.local"]
+    # The loaded zone is still the selected row after the flip.
+    assert win._dns_current_zone == "alpha.local"
+    assert win.dns_zones.currentRow() == 2
+
+
+def test_dhcp_scope_sort_survives_refresh(env, monkeypatch):
+    scopes = [
+        {"ScopeId": "10.0.1.0", "Name": "Branch", "SubnetMask": "255.255.255.0",
+         "State": "Active", "StartRange": "10.0.1.10",
+         "EndRange": "10.0.1.200", "LeaseDuration": "8.00:00:00"},
+        {"ScopeId": "10.0.0.0", "Name": "Main", "SubnetMask": "255.255.255.0",
+         "State": "Active", "StartRange": "10.0.0.10",
+         "EndRange": "10.0.0.200", "LeaseDuration": "8.00:00:00"},
+    ]
+    monkeypatch.setattr(sys.modules[__name__], "SCOPES", scopes)
+    win = connect(env)
+    assert _col_texts(win.dhcp_scopes) == ["10.0.0.0", "10.0.1.0"]
+    # Sort by Name (column 1), then flip to descending.
+    win.dhcp_scopes.horizontalHeader().sectionClicked.emit(1)
+    assert _col_texts(win.dhcp_scopes, 1) == ["Branch", "Main"]
+    win.dhcp_scopes.horizontalHeader().sectionClicked.emit(1)
+    assert _col_texts(win.dhcp_scopes, 1) == ["Main", "Branch"]
+    # A data refresh keeps the chosen order.
+    win._dhcp_refresh()
+    assert _col_texts(win.dhcp_scopes, 1) == ["Main", "Branch"]
